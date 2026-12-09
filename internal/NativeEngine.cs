@@ -1044,7 +1044,9 @@ public static class C1NativeEngine
                     {
                         double value=valueProp.GetDouble();
                         if(value<spec.Min||value>spec.Max)throw new InvalidOperationException("faces write value outside range for "+field);
-                        prop.SetValue(layer,Convert.ChangeType(value,prop.PropertyType,CultureInfo.InvariantCulture));
+                        // 层属性是 Nullable<Single>，Convert.ChangeType 不能直接转 Nullable，得先转到底层类型再由 SetValue 装箱。
+                        var targetType=Nullable.GetUnderlyingType(prop.PropertyType)??prop.PropertyType;
+                        prop.SetValue(layer,Convert.ChangeType(value,targetType,CultureInfo.InvariantCulture));
                         written=value;
                     }
                     data=new {target=Target(variant,document),action,row_id=rowId,field,value=written,readback=FaceSummary(layer)};
