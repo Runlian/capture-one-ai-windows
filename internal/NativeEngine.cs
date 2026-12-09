@@ -1094,28 +1094,35 @@ public static class C1NativeEngine
                             try{call();return (object)new {step,ok=true};}
                             catch(Exception e){return (object)new {step,ok=false,error=(e.InnerException??e).Message};}
                         }
-                        // 提交方法签名未知（v5 只记了方法名）：先试 0 参数，没有再试
-                        // 1 个 string 参数（传属性名）；都没有就报不可用，不让整次写崩。
-                        object? TryCallZeroOrString(object target,string method,string arg)
+                        // sig 已确认签名（2026-12-09）：BeginGroupedAction(string)、
+                        // EndGroupedAction()、UpdateOwningVariantInformation(variant, undoManager)、
+                        // SetValue<T>(string, T) 在 IPropertySet 上。接口方法可能是
+                        // 显式实现（方法名带接口前缀），所以按名后缀 + 接口一起找。
+                        MethodInfo FindMethod(object target,string method,int paramCount,bool generic=false)
                         {
-                            var type=target.GetType();
-                            var zero=type.GetMethods(Flags).Where(m=>m.Name==method&&m.GetParameters().Length==0).ToArray();
-                            if(zero.Length==1)return zero[0].Invoke(target,null);
-                            if(zero.Length>1)throw new InvalidOperationException(method+" has multiple zero-arg overloads");
-                            var one=type.GetMethods(Flags).Where(m=>m.Name==method&&m.GetParameters().Length==1&&m.GetParameters()[0].ParameterType==typeof(string)).ToArray();
-                            if(one.Length==1)return one[0].Invoke(target,new object[]{arg});
-                            if(one.Length>1)throw new InvalidOperationException(method+" has multiple single-string overloads");
-                            throw new InvalidOperationException(method+" has no zero-arg or single-string overload");
+                            MethodInfo? Pick(IEnumerable<MethodInfo> ms)
+                            {
+                                var list=ms.Where(m=>(m.Name==method||m.Name.EndsWith("."+method))&&m.GetParameters().Length==paramCount&&m.IsGenericMethodDefinition==generic).ToArray();
+                                return list.Length==1?list[0]:null;
+                            }
+                            var found=Pick(target.GetType().GetMethods(Flags))??Pick(target.GetType().GetInterfaces().SelectMany(i=>i.GetMethods()));
+                            if(found==null)throw new InvalidOperationException(method+" overload not found uniquely ("+paramCount+" params)");
+                            return found;
                         }
                         dispatched=true;
                         if(mechanism=="grouped"||mechanism=="both")
-                            steps.Add(Step("begin_grouped",()=>TryCallZeroOrString(layer,"BeginGroupedAction",spec.Property)));
+                            steps.Add(Step("begin_grouped",()=>{
+                                // BeginGroupedAction(string argName)：传属性名当组名。
+                                var m=FindMethod(layer,"BeginGroupedAction",1);
+                                if(m.GetParameters()[0].ParameterType!=typeof(string))throw new InvalidOperationException("BeginGroupedAction first param is not string");
+                                m.Invoke(layer,new object[]{spec.Property});
+                                return null;
+                            }));
                         if(mechanism=="setvalue")
                         {
                             steps.Add(Step("set_value",()=>{
-                                var generic=layer.GetType().GetMethods(Flags).Where(m=>m.Name=="SetValue"&&m.IsGenericMethodDefinition&&m.GetParameters().Length==2&&m.GetParameters()[0].ParameterType==typeof(string)).ToArray();
-                                if(generic.Length!=1)throw new InvalidOperationException("SetValue<T>(string, T) overload not found uniquely");
-                                generic[0].MakeGenericMethod(targetType).Invoke(layer,new object[]{spec.Property,converted});
+                                var m=FindMethod(layer,"SetValue",2,true);
+                                m.MakeGenericMethod(targetType).Invoke(layer,new object[]{spec.Property,converted});
                                 return null;
                             }));
                         }
@@ -1125,9 +1132,28 @@ public static class C1NativeEngine
                             steps.Add(new {step="property_set",ok=true});
                         }
                         if(mechanism=="grouped"||mechanism=="both")
-                            steps.Add(Step("end_grouped",()=>TryCallZeroOrString(layer,"EndGroupedAction",spec.Property)));
+                            steps.Add(Step("end_grouped",()=>{
+                                var m=FindMethod(layer,"EndGroupedAction",0);
+                                m.Invoke(layer,null);
+                                return null;
+                            }));
                         if(mechanism=="notify"||mechanism=="both")
-                            steps.Add(Step("notify_variant",()=>TryCallZeroOrString(layer,"UpdateOwningVariantInformation",spec.Property)));
+                            steps.Add(Step("notify_variant",()=>{
+                                var m=FindMethod(layer,"UpdateOwningVariantInformation",2);
+                                var ps=m.GetParameters();
+                                // UndoManager 在 IUndo 接口上（v5 报告）；层/变体/文档
+                                // 谁实现了 IUndo 就从谁身上取，逐个试。
+                                object? undoManager=null;
+                                foreach(var o in new object?[]{layer,variant,document})
+                                {
+                                    undoManager=Member(o,"UndoManager");
+                                    if(undoManager!=null)break;
+                                }
+                                if(undoManager==null)throw new InvalidOperationException("no UndoManager found on layer/variant/document");
+                                if(!ps[0].ParameterType.IsInstanceOfType(variant)||!ps[1].ParameterType.IsInstanceOfType(undoManager))throw new InvalidOperationException("UpdateOwningVariantInformation args do not match (variant/undoManager)");
+                                m.Invoke(layer,new object[]{variant!,undoManager});
+                                return null;
+                            }));
                         data=new {target=Target(variant,document),action,mechanism,row_id=rowId,field,value=value,steps=steps.ToArray(),readback=FaceSummary(layer)};
                     }
                 }

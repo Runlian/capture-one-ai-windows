@@ -206,3 +206,12 @@
 
 - 用户跑 `faces commit sig` 被拒：`no face layers on current variant`——当前选中的照片上没有脸层，而第一版 sig 要取第一层来反射签名。
 - 改成：有层从实例的实际类型上查（能走到基类）；没层从类型名 `P1.C1.Core.Retouching.ICoreRetouchingLayer` 上查接口（Type.GetType → 扫已加载程序集 → 按方法名找类型）。写机制仍然要层。
+
+## sig 结果（2026-12-09）：notify 要两个参数，setvalue 在接口上
+
+- 用户跑 `faces commit sig` 成功（0 个层，从类型上查）：
+  - `BeginGroupedAction(System.String argName)`——传属性名当组名。
+  - `EndGroupedAction()`——0 参数。
+  - `UpdateOwningVariantInformation(ICoreVariant, IUndoManager)`——要变体 + 撤销管理器两个参数；第一版探针的 0 参数/单 string 调用调不动它。UndoManager 在 `IUndo` 接口上（v5 报告唯一出处），改成从层/变体/文档上逐个找。
+  - `SetValue<T>(String, T)` 在 `IPropertySet` 接口上——接口方法可能是显式实现，方法查找改成按名后缀 + 接口一起找。
+- 以上两处已修，见下一条推送。跑机制之前仍要先确认克隆上有脸层。
