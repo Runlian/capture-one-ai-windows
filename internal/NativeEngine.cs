@@ -1100,14 +1100,20 @@ public static class C1NativeEngine
                         // 显式实现（方法名带接口前缀），所以按名后缀 + 接口一起找。
                         MethodInfo FindMethod(object target,string method,int paramCount,bool generic=false)
                         {
-                            MethodInfo? Pick(IEnumerable<MethodInfo> ms)
+                            bool Match(MethodInfo m)=>(m.Name==method||m.Name.EndsWith("."+method))&&m.GetParameters().Length==paramCount&&m.IsGenericMethodDefinition==generic;
+                            // 从实际类型往基类逐层找：派生类重写/隐藏了基类方法时，
+                            // 取最底层那一个（比如 SetValue 在 CoreRetouchingLayer
+                            // 和 UndoPropertySet 上各有一个，要用派生类的）。
+                            for(Type? t=target.GetType();t!=null;t=t.BaseType)
                             {
-                                var list=ms.Where(m=>(m.Name==method||m.Name.EndsWith("."+method))&&m.GetParameters().Length==paramCount&&m.IsGenericMethodDefinition==generic).ToArray();
-                                return list.Length==1?list[0]:null;
+                                var list=t.GetMethods(Flags|BindingFlags.DeclaredOnly).Where(Match).ToArray();
+                                if(list.Length==1)return list[0];
+                                if(list.Length>1)throw new InvalidOperationException(method+" overload ambiguous ("+paramCount+" params)");
                             }
-                            var found=Pick(target.GetType().GetMethods(Flags))??Pick(target.GetType().GetInterfaces().SelectMany(i=>i.GetMethods()));
-                            if(found==null)throw new InvalidOperationException(method+" overload not found uniquely ("+paramCount+" params)");
-                            return found;
+                            var ifaces=target.GetType().GetInterfaces().SelectMany(i=>i.GetMethods()).Where(Match).ToArray();
+                            if(ifaces.Length==1)return ifaces[0];
+                            if(ifaces.Length>1)throw new InvalidOperationException(method+" overload ambiguous on interfaces");
+                            throw new InvalidOperationException(method+" overload not found ("+paramCount+" params)");
                         }
                         dispatched=true;
                         if(mechanism=="grouped"||mechanism=="both")

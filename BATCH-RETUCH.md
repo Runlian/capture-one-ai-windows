@@ -215,3 +215,9 @@
   - `UpdateOwningVariantInformation(ICoreVariant, IUndoManager)`——要变体 + 撤销管理器两个参数；第一版探针的 0 参数/单 string 调用调不动它。UndoManager 在 `IUndo` 接口上（v5 报告唯一出处），改成从层/变体/文档上逐个找。
   - `SetValue<T>(String, T)` 在 `IPropertySet` 接口上——接口方法可能是显式实现，方法查找改成按名后缀 + 接口一起找。
 - 以上两处已修，见下一条推送。跑机制之前仍要先确认克隆上有脸层。
+
+## sig（有层版）：SetValue 在两层上各有一个（2026-12-09）
+
+- 用户调整后读到脸层（row_id=52），sig 从实例的实际类型 `CoreRetouchingLayer` 上查：
+  - BeginGroupedAction(string)、EndGroupedAction()、UpdateOwningVariantInformation(variant, undoManager) 都在 `CoreRetouchingLayer` 上，和无层版一致。
+  - `SetValue<T>(String, T)` 在 `CoreRetouchingLayer` 和基类 `UndoPropertySet` 上各有一个——派生类重写/隐藏了基类方法。方法查找改成从实际类型往基类逐层找，取最底层那一个；否则 setvalue 会报“找到两个”而失败。
