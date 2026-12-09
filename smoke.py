@@ -625,6 +625,14 @@ def _erode_box(box, fraction=0.5):
     return (cx - w, cy - h, cx + w, cy + h)
 
 
+def _face_roi_bright_note(p5):
+    """脸部区域很亮时返回一句中性提示（只报亮度事实，不断言是不是人脸）。
+    小脸+亮光时最暗 5% 也能超过 50%，这本身不是误检的证据（B 照就是真脸）。"""
+    if p5 > 50:
+        return f"注意：脸部区域很亮，最暗的 5% 也在 {p5:.1f}%——请看图确认脸部是不是过亮。"
+    return None
+
+
 def cmd_measure_face():
     """测算探针 v2（只读，不写任何值）：先 faces detect 取最大脸的框，
     再 analyze_image 只分析脸部区域，按脸的线性亮度中位算曝光目标。
@@ -664,13 +672,13 @@ def cmd_measure_face():
     out.update({"current_exposure": cur_exp, "current_temperature": cur_temp,
                 "current_tint": cur_tint, "variant": target["variant"]["id"],
                 "detected_box": list(roi), "roi": list(face_roi)})
-    # 真人脸框里总有头发/眼睛等暗部；最暗 5% 都在 50% 以上时，这个框很可能
-    # 不是人脸（比如拍到了天空/亮背景），只报警，不改数字。
+    # 脸部很亮时（小脸+亮光，最暗 5% 也能超过 50%），只提示亮度事实，
+    # 不断言是不是人脸——B 照证明亮脸也会触发这个条件。
     p5 = out["linear_luminance_p5_p95_percent"][0]
-    out["roi_suspicious"] = p5 > 50
-    if out["roi_suspicious"]:
-        print(f"注意：脸部区域最暗的 5% 也在 {p5:.1f}%，没有暗部，不像人脸——"
-              f"这个框可能拍到了天空/亮背景，请核对框的位置。")
+    note = _face_roi_bright_note(p5)
+    out["roi_very_bright"] = note is not None
+    if note:
+        print(note)
     (ROOT / "measure-face-targets.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"脸部线性亮度：中位 {out['linear_luminance_median_percent']:.1f}%，"
