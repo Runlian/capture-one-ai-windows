@@ -55,6 +55,10 @@
 
 **8 项已于 2026-12-09 全部通过**（context、read、preview、clone、曝光写/恢复、曲线/色阶/混色器、遮罩、stale 拒绝 `target_changed`）。适配器 `windows-16.9.2.3976-srgb1` 定级 `bounded_live_verified`（`config/bridge-compatibility.json`）。注意：第一次 stale 曾出现旧凭据写成功，是因为当时 C1 里的选中状态根本没换（仍在 C1Test、06.CR2 [2]），旧凭据不算“旧”；真正切走选中目标后，拒绝如期发生。仍只在复制的测试 Session 上验证，未在正式 Session 上跑过。
 
+## 杂发修图（进行中，2026-12-09）
+
+杂发内外量（`StrayHairRemovalInnerAmount` / `OuterAmount`）是变体上的 float 属性，但没有保护遮罩时量程是 0–0，写不进去；图层上没有杂发属性。v4 探针证实 `IC_RetouchingMaskType` 枚举（14 项：黑眼圈、面部肤色均匀、塑形、祛斑、眼部提亮、牙齿美白、颈部肤色等）里**没有杂发项**，所以 AI 分割入口建不出杂发遮罩，保护遮罩只能在 C1 界面里手动画（或复用已有图层的遮罩）。`smoke.py strayhair status|set|clear` 是运行时探针：`status` 只读，查当前保护遮罩、内外量现值和量程；`set` 把当前活动图层的遮罩指定为保护遮罩（只写登记过的候选变体，可撤销），`clear` 清除；set/clear 后立即重读量程，看 GlobalRange 是否从 0–0 变成可用范围。量程变活后，再按 Stage 2 的接法把两个字段接进桥里。
+
 ## 升级依据（探针结果）
 
 16.9.2 的签名探针（v1–v3b，只读）结论：13/13 关键类型、36/36 引擎成员、16/16 静态调用签名都对得上，没有发现阻断项。`DangerousGetHandle` 走 `SafeHandle` 继承，`ActiveLayer` 已确认，`ProcessingJobTypes` 是嵌套类型探针盲区——后来真实预览跑通，已不是问题。探针报告在原补丁包里，不随本树分发。

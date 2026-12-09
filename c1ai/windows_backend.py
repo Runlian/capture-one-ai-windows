@@ -256,6 +256,9 @@ class WindowsBackend:
     def property_ranges(self, properties, observation):
         return self._model_call({'command': 'ranges', 'properties': list(properties)}, observation)
 
+    def strayhair(self, action, observation, no_undo=False):
+        return self._model_call({'command': 'strayhair', 'action': action, 'no_undo': bool(no_undo)}, observation)
+
     def write_model(self, patch, before, observation):
         context=getattr(self,'action_context',None)
         if not context:

@@ -17,6 +17,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py clarity         # 清晰度/结构/去雾（experimental）
   .\\.venv\\Scripts\\python.exe smoke.py ranges          # 第二阶段探针：12 个新修图属性的真实范围，只读
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
+  .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear  # 杂发探针：查保护遮罩与内外量量程；set 把当前图层遮罩指定为保护遮罩
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py context
 
@@ -315,6 +316,27 @@ def cmd_ranges():
             print(f"{name}: 不可用 — {info.get('error')}")
 
 
+def cmd_strayhair(action="status"):
+    """杂发运行时探针：查当前保护遮罩 + 内外量现值 + 两者量程。
+    set：把当前活动图层的遮罩指定为保护遮罩（只写登记过的候选变体，可撤销）；
+    clear：清除保护遮罩。set/clear 后立即重读量程，看 GlobalRange 是否从 0-0 变成可用范围。"""
+    if action not in ("status", "set", "clear"):
+        print("strayhair 用法：smoke.py strayhair status|set|clear")
+        sys.exit(1)
+    r = call("strayhair", {"action": "set_mask" if action == "set" else "clear_mask" if action == "clear" else "status"}, "strayhair.json")
+    if r.get("status") != "ok":
+        print("strayhair 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    print("保护遮罩:", r.get("protection_mask_uuid"))
+    print("活动图层:", r.get("active_layer"))
+    print("当前值:", json.dumps(r.get("values", {}), ensure_ascii=False))
+    for name, info in r.get("ranges", {}).items():
+        if info.get("available"):
+            print(f"{name}: {json.dumps(info.get('members', {}), ensure_ascii=False)}")
+        else:
+            print(f"{name}: 不可用 — {info.get('error')}")
+
+
 def cmd_stale():
     """第 8 项：用 read.json 里保存的旧 Session target/token 试写一次。
     预期被拒绝（target_changed / session_changed）。先在 C1 里切到另一个
@@ -351,6 +373,7 @@ COMMANDS = {
     "clarity": lambda a: cmd_clarity(),
     "ranges": lambda a: cmd_ranges(),
     "stage2": lambda a: cmd_stage2(),
+    "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
     "stale": lambda a: cmd_stale(),
 }
 

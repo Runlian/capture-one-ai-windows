@@ -107,6 +107,18 @@ class Core:
                     result = probe(properties, observation)
                     return dict(result, status="ok", target=observation["target"],
                                 observation_token=observation["observation_token"])
+                if command == "strayhair":
+                    action = request.get("action", "status")
+                    if action not in ("status", "set_mask", "clear_mask"):
+                        raise Refused("invalid_action", "strayhair action must be status, set_mask or clear_mask")
+                    probe = getattr(self.backend, "strayhair", None)
+                    if not callable(probe):
+                        raise Refused("unsupported", "This backend has no stray-hair probe")
+                    observation = self._observe([])
+                    self._target(request.get("target"), observation["target"])
+                    result = probe(action, observation, bool(request.get("no_undo", False)))
+                    return dict(result, status="ok", target=observation["target"],
+                                observation_token=observation["observation_token"])
                 if command == "operations":
                     return self._public_result(self._operations(request))
                 if command == "images" and request.get("action") == "list":

@@ -664,10 +664,11 @@ public static class C1NativeEngine
     public static string Handle(string json)
     {
         bool dispatched=false;
+        bool strayhairStatus=true;
         try
         {
             using var input=JsonDocument.Parse(json);var request=input.RootElement;string command=request.GetProperty("command").GetString()??"";
-            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
+            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges","strayhair"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
             var models=Models();var document=Document(models,false);
             if(command=="session")
             {
@@ -926,6 +927,42 @@ public static class C1NativeEngine
                     catch(Exception e){return (object)new {available=false,error=(e.InnerException??e).Message};}
                 })};
             }
+            else if(command=="strayhair")
+            {
+                string action=request.TryGetProperty("action",out var actionProp)?actionProp.GetString()!:"status";
+                if(action!="status"&&action!="set_mask"&&action!="clear_mask")throw new InvalidOperationException("strayhair action must be status, set_mask or clear_mask");
+                bool write=action!="status";
+                strayhairStatus=!write;
+                RequireTarget(request,variant!,document!,write);
+                string? protectionGuid=Member(variant!,"StrayHairProtectionMaskUUID")?.ToString();
+                if(protectionGuid==Guid.Empty.ToString())protectionGuid=null;
+                if(write)
+                {
+                    var method=variant!.GetType().GetMethods(Flags).Single(m=>m.Name=="SetStrayHairProtectionMaskUUID"&&m.GetParameters().Length==2);
+                    bool noUndo=request.TryGetProperty("no_undo",out var noUndoProp)&&noUndoProp.GetBoolean();
+                    object? guidArg=null;
+                    if(action=="set_mask")
+                    {
+                        var layer=ActiveLayer(variant)??throw new InvalidOperationException("strayhair set_mask requires an adjustment layer");
+                        guidArg=Guid.Parse(IdOfLayer(layer));
+                    }
+                    dispatched=true;method.Invoke(variant,new object?[]{guidArg,noUndo});
+                    protectionGuid=Member(variant,"StrayHairProtectionMaskUUID")?.ToString();
+                    if(protectionGuid==Guid.Empty.ToString())protectionGuid=null;
+                }
+                var strayNames=new[]{"StrayHairRemovalInnerAmount","StrayHairRemovalOuterAmount"};
+                data=new {target=Target(variant,document),action,protection_mask_uuid=protectionGuid,active_layer=LayerId(variant),
+                    values=new {inner=Member(variant,"StrayHairRemovalInnerAmount"),outer=Member(variant,"StrayHairRemovalOuterAmount")},
+                    ranges=strayNames.ToDictionary(name=>name,name=>{
+                        try
+                        {
+                            object? range=Invoke(variant!,"GetPropertyRange",name);
+                            if(range==null)return (object)new {available=false,error="GetPropertyRange returned null"};
+                            return (object)new {available=true,type=Name(range),members=RangeMembers(range)};
+                        }
+                        catch(Exception e){return (object)new {available=false,error=(e.InnerException??e).Message};}
+                    })};
+            }
             else
             {
                 RequireTarget(request,variant!,document!,command=="write");
@@ -946,7 +983,7 @@ public static class C1NativeEngine
                 }
                 data=new {target=Target(variant,document),layer_uuid=LayerId(variant),values,selected_count=Convert.ToInt32(Member(Member(Selection(document),"SelectedVariants"),"Count"))};
             }
-            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges",data});
+            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||(command=="strayhair"&&strayhairStatus),data});
         }
         catch(Exception e){return JsonSerializer.Serialize(new {status=dispatched?"outcome_unknown":"refused",error=new {code="INTERNAL_MODEL_ERROR",message=(e.InnerException??e).ToString()},dispatched,replay_allowed=false});}
     }
