@@ -451,6 +451,7 @@ def cmd_faces_write():
 # 测算探针：曝光/白平衡目标值（只读，不写任何值）
 MEASURE_TARGET_LINEAR_MEDIAN = 0.18  # 目标线性亮度中位：18% 灰
 MEASURE_MAX_SHIFT_EV = 1.5           # 单张曝光偏移限幅（EV）
+MEASURE_FACE_ROI_FRACTION = 0.5      # 脸部测算只取检出框的中央 50%（鼻/脸颊皮肤）
 
 
 def _srgb_to_linear(c):
@@ -613,11 +614,23 @@ def _largest_face_box(detect_result):
     return best
 
 
+def _erode_box(box, fraction=0.5):
+    """取框的中央 fraction 区域（人脸框含头发和边角背景，中央才是鼻/脸颊皮肤）。
+    fraction=0.5 即每边各收进 1/4 框宽。返回 (left, top, right, bottom)。"""
+    l, t, r, b = box
+    cx = (l + r) / 2
+    cy = (t + b) / 2
+    w = (r - l) * fraction / 2
+    h = (b - t) * fraction / 2
+    return (cx - w, cy - h, cx + w, cy + h)
+
+
 def cmd_measure_face():
     """测算探针 v2（只读，不写任何值）：先 faces detect 取最大脸的框，
     再 analyze_image 只分析脸部区域，按脸的线性亮度中位算曝光目标。
     整图测算的问题：人物正常、背景过曝时，整图中位量的是背景，会把人物压暗。
-    白平衡在脸部区域只记录通道均值，不给方向（肤色本身偏暖，灰世界不适用）。"""
+    脸框只取中央 50%（鼻/脸颊皮肤），避开头发和边角背景；白平衡在脸部区域
+    只记录通道均值，不给方向（肤色本身偏暖，灰世界不适用）。"""
     obs_exp = fresh_read("exposure")
     token, target = token_target(obs_exp)
     cur_exp = obs_exp["values"]["exposure"]
@@ -634,9 +647,11 @@ def cmd_measure_face():
     if not roi:
         print("没检出人脸，脸部测算做不了：先在 C1 里选一张有人脸的照片。")
         sys.exit(1)
-    print(f"脸部区域 ROI（归一化）：left={roi[0]:.3f} top={roi[1]:.3f} right={roi[2]:.3f} bottom={roi[3]:.3f}")
+    face_roi = _erode_box(roi, MEASURE_FACE_ROI_FRACTION)
+    print(f"检出脸框（归一化）：left={roi[0]:.3f} top={roi[1]:.3f} right={roi[2]:.3f} bottom={roi[3]:.3f}")
+    print(f"脸部区域 ROI（中央 {int(MEASURE_FACE_ROI_FRACTION * 100)}%）：left={face_roi[0]:.3f} top={face_roi[1]:.3f} right={face_roi[2]:.3f} bottom={face_roi[3]:.3f}")
     req = {"action": "refresh", "precision": "exact", "source": "native",
-           "analysis_scope": "image", "roi": list(roi), "target": target}
+           "analysis_scope": "image", "roi": list(face_roi), "target": target}
     r = call("analyze_image", req, "measure-face.json")
     if r.get("status") not in ("ok", "ready"):
         print("analyze_image 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
@@ -648,7 +663,14 @@ def cmd_measure_face():
     out = compute_measure_targets(stats, cur_exp, face_mode=True)
     out.update({"current_exposure": cur_exp, "current_temperature": cur_temp,
                 "current_tint": cur_tint, "variant": target["variant"]["id"],
-                "roi": list(roi)})
+                "detected_box": list(roi), "roi": list(face_roi)})
+    # 真人脸框里总有头发/眼睛等暗部；最暗 5% 都在 50% 以上时，这个框很可能
+    # 不是人脸（比如拍到了天空/亮背景），只报警，不改数字。
+    p5 = out["linear_luminance_p5_p95_percent"][0]
+    out["roi_suspicious"] = p5 > 50
+    if out["roi_suspicious"]:
+        print(f"注意：脸部区域最暗的 5% 也在 {p5:.1f}%，没有暗部，不像人脸——"
+              f"这个框可能拍到了天空/亮背景，请核对框的位置。")
     (ROOT / "measure-face-targets.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"脸部线性亮度：中位 {out['linear_luminance_median_percent']:.1f}%，"
