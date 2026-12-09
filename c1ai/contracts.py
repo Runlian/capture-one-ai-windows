@@ -14,7 +14,8 @@ MODULES = {
     # experimental until live smoke-verified. Stray-hair inner/outer: their
     # GlobalRange reports 0-0, but the UI sliders adjust without any protection
     # mask (user-confirmed 2026-12-09), so the range does not gate writes;
-    # mapped here as experimental with provisional 0-100, pending live write test.
+    # mapped with provisional 0-100; live write test passed 2026-12-09
+    # (inner 0->10 readback 10, restore 0 readback 0, no mask), now qualified.
     "retouch": ("ai_denoise", "skin_evening", "all_skin_tone_lightness",
                 "face_skin_tone_lightness", "body_skin_evening",
                 "body_skin_tone_lightness", "blemish_removal",
