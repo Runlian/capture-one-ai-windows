@@ -1037,25 +1037,46 @@ public static class C1NativeEngine
                 else if(action=="commit")
                 {
                     var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
-                    if(layers.Length==0)throw new InvalidOperationException("no face layers on current variant");
-                    var layer=layers[0];
+                    // sig 是只读元数据：有层就从实例的实际类型上查（能走到基类，
+                    // 如 UndoPropertySet 的 SetValue）；没层就从类型名上查接口，
+                    // 不需要层也能跑。写机制仍然要层。
+                    object? layer=layers.Length==0?null:layers[0];
                     if(mechanism=="sig")
                     {
-                        // 只读：dump 提交相关方法的重载签名（参数类型），先学会签名再写。
+                        Type? sigType=null;
+                        string sigSource;
+                        if(layer!=null){sigType=layer.GetType();sigSource="layer";}
+                        else
+                        {
+                            sigType=Type.GetType("P1.C1.Core.Retouching.ICoreRetouchingLayer, P1.C1.Core");
+                            if(sigType==null)
+                                sigType=AppDomain.CurrentDomain.GetAssemblies().SelectMany(a=>{try{return a.GetTypes();}catch{return Array.Empty<Type>();}}).FirstOrDefault(t=>t.FullName=="P1.C1.Core.Retouching.ICoreRetouchingLayer");
+                            if(sigType==null)
+                                sigType=AppDomain.CurrentDomain.GetAssemblies().SelectMany(a=>{try{return a.GetTypes();}catch{return Array.Empty<Type>();}}).FirstOrDefault(t=>t.GetMethods(Flags).Any(m=>m.Name=="BeginGroupedAction")&&t.GetMethods(Flags).Any(m=>m.Name=="UpdateOwningVariantInformation"));
+                            if(sigType==null)throw new InvalidOperationException("cannot find retouching layer type for signature dump");
+                            sigSource="type";
+                        }
                         object SigDump(string name)
                         {
                             var overloads=new List<object>();
-                            for(Type? t=layer.GetType();t!=null;t=t.BaseType)
+                            for(Type? t=sigType;t!=null;t=t.BaseType)
                                 foreach(var m in t.GetMethods(Flags|BindingFlags.DeclaredOnly).Where(m=>m.Name==name))
                                     overloads.Add(new {declared_on=t.FullName,generic=m.IsGenericMethodDefinition,
                                         parameters=m.GetParameters().Select(p=>new {name=p.Name,type=p.ParameterType.FullName}).ToArray()});
+                            // 接口没有基类链：也查它继承的接口。
+                            if(sigType.IsInterface)
+                                foreach(var i in sigType.GetInterfaces())
+                                    foreach(var m in i.GetMethods().Where(m=>m.Name==name))
+                                        overloads.Add(new {declared_on=i.FullName,generic=m.IsGenericMethodDefinition,
+                                            parameters=m.GetParameters().Select(p=>new {name=p.Name,type=p.ParameterType.FullName}).ToArray()});
                             return (object)new {method=name,overloads=overloads.ToArray()};
                         }
-                        data=new {target=Target(variant,document),action,mechanism,count=layers.Length,layer_row_id=Member(layer,"RowID")?.ToString(),
+                        data=new {target=Target(variant,document),action,mechanism,count=layers.Length,layer_row_id=layer==null?null:Member(layer,"RowID")?.ToString(),sig_source=sigSource,
                             methods=new[]{SigDump("BeginGroupedAction"),SigDump("EndGroupedAction"),SigDump("UpdateOwningVariantInformation"),SigDump("SetValue"),SigDump("SetValues")}};
                     }
                     else
                     {
+                        if(layers.Length==0)throw new InvalidOperationException("no face layers on current variant");
                         string rowId=request.GetProperty("row_id").GetString()!;
                         string field=request.GetProperty("field").GetString()!;
                         if(!faceFields.TryGetValue(field,out var spec))throw new InvalidOperationException("faces commit field must be skin_evening, skin_evening_texture, blemish_removal, stray_hair_inner, stray_hair_outer or face_skin_tone_lightness");

@@ -472,7 +472,8 @@ def cmd_faces_commit(rest):
         if r.get("status") != "ok":
             print("faces commit sig 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
             sys.exit(1)
-        print(f"修图层 {r.get('count')} 个，取第一层 row_id={r.get('layer_row_id')} 的提交方法签名：")
+        print(f"修图层 {r.get('count')} 个，"
+              f"{'取第一层 row_id=' + str(r.get('layer_row_id')) + ' 的' if r.get('layer_row_id') else '当前没有脸层，从类型上查'}提交方法签名：")
         for m in r.get("methods", []):
             print(f"  {m.get('method')}:")
             for ov in m.get("overloads", []):

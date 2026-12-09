@@ -201,3 +201,8 @@
 - 每个步骤单独隔离报错：某一步失败也继续写并报回读；end_grouped 如果失败要先重启 C1 再继续。
 - 建议的试法：每种机制单独跑一次 `faces commit <机制> skin_evening 80`（同一张克隆或每机制新克隆），跑完看界面值和画面；界面跟到 80 且画面变了，就是能用的机制。
 - 牙齿/眼睛只有按脸的量，没有全局量——哪个机制赢了，牙齿美白（TeethWhiteningBrightness/Desaturation）和眼睛提亮（EyeBright 左右/双眼 虹膜/巩膜）就能按同样机制写。
+
+## 修正：sig 不需要脸层也能跑（2026-12-09）
+
+- 用户跑 `faces commit sig` 被拒：`no face layers on current variant`——当前选中的照片上没有脸层，而第一版 sig 要取第一层来反射签名。
+- 改成：有层从实例的实际类型上查（能走到基类）；没层从类型名 `P1.C1.Core.Retouching.ICoreRetouchingLayer` 上查接口（Type.GetType → 扫已加载程序集 → 按方法名找类型）。写机制仍然要层。
