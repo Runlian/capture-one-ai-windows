@@ -119,6 +119,30 @@ class Core:
                     result = probe(action, observation, bool(request.get("no_undo", False)))
                     return dict(result, status="ok", target=observation["target"],
                                 observation_token=observation["observation_token"])
+                if command == "faces":
+                    action = request.get("action", "detect")
+                    if action not in ("detect", "layers", "write"):
+                        raise Refused("invalid_action", "faces action must be detect, layers or write")
+                    if action == "write":
+                        row_id = request.get("row_id")
+                        field = request.get("field")
+                        value = request.get("value")
+                        if not isinstance(row_id, str) or not row_id:
+                            raise Refused("invalid_row_id", "faces write needs a nonempty row_id")
+                        if field not in ("skin_evening", "blemish_removal", "stray_hair_inner",
+                                         "stray_hair_outer", "face_skin_tone_lightness"):
+                            raise Refused("invalid_field", "faces write field is not a face-layer field")
+                        if not isinstance(value, (int, float)) or isinstance(value, bool):
+                            raise Refused("invalid_value", "faces write value must be a number")
+                    probe = getattr(self.backend, "faces", None)
+                    if not callable(probe):
+                        raise Refused("unsupported", "This backend has no faces probe")
+                    observation = self._observe([])
+                    self._target(request.get("target"), observation["target"])
+                    result = probe(action, observation, request.get("row_id"),
+                                   request.get("field"), request.get("value"))
+                    return dict(result, status="ok", target=observation["target"],
+                                observation_token=observation["observation_token"])
                 if command == "operations":
                     return self._public_result(self._operations(request))
                 if command == "images" and request.get("action") == "list":

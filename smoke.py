@@ -18,6 +18,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py ranges          # 第二阶段探针：12 个新修图属性的真实范围，只读
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
   .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear|write  # 杂发探针：查保护遮罩与内外量量程；set 指定保护遮罩；write 内毛写测试
+  .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py context
 
@@ -376,6 +377,63 @@ def cmd_strayhair(action="status"):
             print(f"{name}: 不可用 — {info.get('error')}")
 
 
+def cmd_faces(action="detect"):
+    """按人精修运行时探针：detect 检出人脸（三种入口各试一次，逐个隔离报错）；
+    layers 列出每张脸的修图层（row_id + 脸 + 关键量）；write 写测试——取第一层，
+    肤色均匀 +10 写、回读、恢复。只在登记过的候选变体上写。"""
+    import math
+    if action == "write":
+        return cmd_faces_write()
+    if action not in ("detect", "layers"):
+        print("faces 用法：smoke.py faces detect|layers|write")
+        sys.exit(1)
+    r = call("faces", {"action": action}, f"faces-{action}.json")
+    if r.get("status") != "ok":
+        print("faces 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    if action == "detect":
+        for att in r.get("attempts", []):
+            if att.get("available"):
+                print(f"{att['attempt']}: 检出 {att['count']} 张脸")
+                for f in att.get("faces", []):
+                    members = f.get("members", {})
+                    interesting = {k: v for k, v in members.items()
+                                   if k not in ("IsEmpty",) and v not in (None, "", "0")}
+                    print(f"  脸 {f['index']} [{f.get('type')}]: {json.dumps(interesting, ensure_ascii=False)[:400]}")
+            else:
+                print(f"{att['attempt']}: 不可用 — {att.get('error')}")
+    else:
+        print(f"修图层 {r.get('count')} 个：")
+        for layer in r.get("layers", []):
+            print(f"  row_id={layer.get('row_id')} 脸={layer.get('face_string') or layer.get('face_type')}")
+            print(f"    值: {json.dumps(layer.get('values', {}), ensure_ascii=False)}")
+
+
+def cmd_faces_write():
+    """按人写测试：取第一张脸的修图层，肤色均匀 +10 写、回读、恢复。"""
+    import math
+    r = call("faces", {"action": "layers"}, "faces-layers.json")
+    if r.get("status") != "ok" or not r.get("layers"):
+        print("没有修图层，写测试做不了：", json.dumps(r, ensure_ascii=False)[:500])
+        sys.exit(1)
+    layer = r["layers"][0]
+    row_id = layer["row_id"]
+    before = layer["values"]["skin_evening"]
+    wanted = round(before + 10, 1) if before <= 90 else round(before - 10, 1)
+    w = call("faces", {"action": "write", "row_id": row_id, "field": "skin_evening", "value": wanted}, "faces-write.json")
+    if w.get("status") != "ok":
+        print("faces 写被拒绝：", json.dumps(w, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    after = w["readback"]["values"]["skin_evening"]
+    print(f"脸 {row_id} 肤色均匀：{before} -> {wanted}，回读：{after}，"
+          f"{'一致' if math.isclose(after, wanted, abs_tol=0.001) else '不一致！'}")
+    w2 = call("faces", {"action": "write", "row_id": row_id, "field": "skin_evening", "value": round(before, 1)}, "faces-write-restore.json")
+    if w2.get("status") != "ok":
+        print("faces 恢复被拒绝：", json.dumps(w2, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    print("恢复后回读肤色均匀:", w2["readback"]["values"]["skin_evening"])
+
+
 def cmd_stale():
     """第 8 项：用 read.json 里保存的旧 Session target/token 试写一次。
     预期被拒绝（target_changed / session_changed）。先在 C1 里切到另一个
@@ -413,6 +471,7 @@ COMMANDS = {
     "ranges": lambda a: cmd_ranges(),
     "stage2": lambda a: cmd_stage2(),
     "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
+    "faces": lambda a: cmd_faces(a[0] if a else "detect"),
     "stale": lambda a: cmd_stale(),
 }
 

@@ -666,10 +666,11 @@ public static class C1NativeEngine
     {
         bool dispatched=false;
         bool strayhairStatus=true;
+        bool facesReadOnly=true;
         try
         {
             using var input=JsonDocument.Parse(json);var request=input.RootElement;string command=request.GetProperty("command").GetString()??"";
-            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges","strayhair"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
+            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges","strayhair","faces"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
             var models=Models();var document=Document(models,false);
             if(command=="session")
             {
@@ -964,6 +965,74 @@ public static class C1NativeEngine
                         catch(Exception e){return (object)new {available=false,error=(e.InnerException??e).Message};}
                     })};
             }
+            else if(command=="faces")
+            {
+                string action=request.TryGetProperty("action",out var actionProp)?actionProp.GetString()!:"detect";
+                if(action!="detect"&&action!="layers"&&action!="write")throw new InvalidOperationException("faces action must be detect, layers or write");
+                bool write=action=="write";
+                facesReadOnly=!write;
+                RequireTarget(request,variant!,document!,write);
+                // 每张脸一个修图层（ICoreRetouchingLayer，66 个属性全可读写）。
+                // 写测试只写 SkinEveningAmount 等 5 个量，范围与变体全局量一致。
+                var faceFields=new Dictionary<string,(string Property,double Min,double Max)>
+                {
+                    ["skin_evening"]=("SkinEveningAmount",0,100),
+                    ["blemish_removal"]=("BlemishRemovalAmount",0,100),
+                    ["stray_hair_inner"]=("StrayHairRemovalInnerAmount",0,100),
+                    ["stray_hair_outer"]=("StrayHairRemovalOuterAmount",0,100),
+                    ["face_skin_tone_lightness"]=("FaceSkinToneLightness",-100,100)
+                };
+                object FaceSummary(object layer)
+                {
+                    object? face=Member(layer,"Face");
+                    string? rep=null;
+                    if(face!=null){try{rep=Invoke(face,"StringRepresentationForPersistence")?.ToString();}catch{}}
+                    return new {row_id=Member(layer,"RowID")?.ToString(),face_type=face==null?null:Name(face),face_string=rep,
+                        values=new {skin_evening=Member(layer,"SkinEveningAmount"),blemish_removal=Member(layer,"BlemishRemovalAmount"),
+                            stray_hair_inner=Member(layer,"StrayHairRemovalInnerAmount"),stray_hair_outer=Member(layer,"StrayHairRemovalOuterAmount"),
+                            face_skin_tone_lightness=Member(layer,"FaceSkinToneLightness"),retouching_opacity=Member(layer,"RetouchingOpacity")}};
+                }
+                if(action=="detect")
+                {
+                    object? coreImage=Member(variant!,"CoreImage");
+                    object? handle=coreImage==null?null:Member(coreImage,"Handle");
+                    object DetectAttempt(string label,Func<object?> call)
+                    {
+                        try
+                        {
+                            var found=Items(call())!.ToArray();
+                            return (object)new {attempt=label,available=true,count=found.Length,
+                                faces=found.Select((f,i)=>new {index=i,type=Name(f),members=RangeMembers(f),
+                                    string_rep=(Func<string?>)(()=>{try{return Invoke(f,"StringRepresentationForPersistence")?.ToString();}catch{return null;}})()}).ToArray()};
+                        }
+                        catch(Exception e){return (object)new {attempt=label,available=false,error=(e.InnerException??e).Message};}
+                    }
+                    data=new {target=Target(variant,document),action,
+                        attempts=new[]{
+                            DetectAttempt("FaceDetectionExecutor.GetOrDetectFaces(CoreImage)",()=>Static("P1.C1.Core.FaceDetection.FaceDetectionExecutor","GetOrDetectFaces",coreImage!)),
+                            DetectAttempt("FaceDetectionExecutor.GetFaces(CoreImage)",()=>Static("P1.C1.Core.FaceDetection.FaceDetectionExecutor","GetFaces",coreImage!)),
+                            DetectAttempt("FaceDetector.GetFaces(CoreImage.Handle)",()=>Static("P1.C1.ImageCoreWrapper.FaceDetection.FaceDetector","GetFaces",handle!))}};
+                }
+                else if(action=="layers")
+                {
+                    var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
+                    data=new {target=Target(variant,document),action,count=layers.Length,layers=layers.Select(FaceSummary).ToArray()};
+                }
+                else
+                {
+                    string rowId=request.GetProperty("row_id").GetString()!;
+                    string field=request.GetProperty("field").GetString()!;
+                    if(!faceFields.TryGetValue(field,out var spec))throw new InvalidOperationException("faces write field must be skin_evening, blemish_removal, stray_hair_inner, stray_hair_outer or face_skin_tone_lightness");
+                    double value=request.GetProperty("value").GetDouble();
+                    if(value<spec.Min||value>spec.Max)throw new InvalidOperationException("faces write value outside range for "+field);
+                    var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
+                    var layer=layers.SingleOrDefault(l=>Member(l,"RowID")?.ToString()==rowId)??throw new InvalidOperationException("no face layer with row_id "+rowId);
+                    var prop=Property(layer,spec.Property);
+                    dispatched=true;
+                    prop.SetValue(layer,Convert.ChangeType(value,prop.PropertyType,CultureInfo.InvariantCulture));
+                    data=new {target=Target(variant,document),action,row_id=rowId,field,value,readback=FaceSummary(layer)};
+                }
+            }
             else
             {
                 RequireTarget(request,variant!,document!,command=="write");
@@ -984,7 +1053,7 @@ public static class C1NativeEngine
                 }
                 data=new {target=Target(variant,document),layer_uuid=LayerId(variant),values,selected_count=Convert.ToInt32(Member(Member(Selection(document),"SelectedVariants"),"Count"))};
             }
-            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||(command=="strayhair"&&strayhairStatus),data});
+            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||(command=="strayhair"&&strayhairStatus)||(command=="faces"&&facesReadOnly),data});
         }
         catch(Exception e){return JsonSerializer.Serialize(new {status=dispatched?"outcome_unknown":"refused",error=new {code="INTERNAL_MODEL_ERROR",message=(e.InnerException??e).ToString()},dispatched,replay_allowed=false});}
     }

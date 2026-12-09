@@ -55,7 +55,18 @@
 
 **8 项已于 2026-12-09 全部通过**（context、read、preview、clone、曝光写/恢复、曲线/色阶/混色器、遮罩、stale 拒绝 `target_changed`）。适配器 `windows-16.9.2.3976-srgb1` 定级 `bounded_live_verified`（`config/bridge-compatibility.json`）。注意：第一次 stale 曾出现旧凭据写成功，是因为当时 C1 里的选中状态根本没换（仍在 C1Test、06.CR2 [2]），旧凭据不算“旧”；真正切走选中目标后，拒绝如期发生。仍只在复制的测试 Session 上验证，未在正式 Session 上跑过。
 
-## 杂发修图（进行中，2026-12-09）
+## 按人精修运行时探针（进行中，2026-12-09）
+
+v5 报告证实每张脸一个 `ICoreRetouchingLayer`（66 个属性全可读写）。运行时探针是桥里新的 `faces` 命令（`internal/NativeEngine.cs` + `c1ai/contracts.py` + `c1ai/core.py` + `c1ai/windows_backend.py` + `c1ai/__main__.py`，`smoke.py faces detect|layers|write`）：
+
+- `detect`（只读）：三种检出入口各试一次、逐个隔离报错——`FaceDetectionExecutor.GetOrDetectFaces(CoreImage)`、`GetFaces(CoreImage)`、`FaceDetector.GetFaces(CoreImage.Handle)`；每张脸 dump 全部公开属性/字段。
+- `layers`（只读）：`GetFaceLayers(variant)` 列出每张脸的修图层（row_id + 脸 + 肤色均匀/祛斑/杂发内外/肤色亮度/透明度）。
+- `write`（只写登记过的候选变体）：按 row_id 取一层，写 5 个量之一（肤色均匀、祛斑、杂发内/外 0–100，肤色亮度 -100–100），范围在引擎内校验，写后回读。
+- `smoke.py faces write` 做写测试：取第一层，肤色均匀 +10 写、回读、恢复。
+
+批量设计见 `BATCH-RETUCH.md`。性别仍无解：C1 程序集里没有 Gender，按人调通之后性别判断另想办法。
+
+## 杂发修图（已完成，2026-12-09）
 
 杂发内外量（`StrayHairRemovalInnerAmount` / `OuterAmount`）是变体上的 float 属性，但没有保护遮罩时量程是 0–0，写不进去；图层上没有杂发属性。v4 探针证实 `IC_RetouchingMaskType` 枚举（14 项：黑眼圈、面部肤色均匀、塑形、祛斑、眼部提亮、牙齿美白、颈部肤色等）里**没有杂发项**，所以 AI 分割入口建不出杂发遮罩。`smoke.py strayhair status|set|clear` 是运行时探针：`status` 只读，查当前保护遮罩、内外量现值和量程；`set` 把当前活动图层的遮罩指定为保护遮罩（只写登记过的候选变体，可撤销），`clear` 清除。实测（2026-12-09）：指定主体遮罩为保护遮罩成功且留存，但量程仍是 0–0。**关键修正：用户确认界面滑块本来就不需要保护区就能调**，所以量程 0–0 不是真正的写门槛。两个字段已按 Stage 2 接法接进桥里（模块 `retouch`，范围 0–100——界面滑块最大值已确认，内外毛均为 0–100），`smoke.py strayhair write` 做写测试：先清保护遮罩，内毛 +10 写、回读、恢复。**写测试已于 2026-12-09 真机通过：内毛 0→10 回读 10 一致，恢复 0 回读 0 一致；外毛只读现值 0。两个字段已毕业到 `native_qualified_fields`（共 25 个），`experimental_fields` 为空。**
 

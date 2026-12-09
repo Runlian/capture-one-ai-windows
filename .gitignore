@@ -72,3 +72,7 @@ artifacts/
 /strayhair.json
 /strayhair-write.json
 /strayhair-write-restore.json
+/faces-detect.json
+/faces-layers.json
+/faces-write.json
+/faces-write-restore.json
