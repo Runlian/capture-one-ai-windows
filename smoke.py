@@ -21,6 +21,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试
   .\\.venv\\Scripts\\python.exe smoke.py measure [face]    # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写；face 只测脸部区域
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
+  .\\.venv\\Scripts\\python.exe smoke.py batch          # 批量精修驱动 v1：当前选中照片克隆 → 固定精修 → 报告追加到 batch.json；曝光/白平衡不动
   .\\.venv\\Scripts\\python.exe smoke.py context
 
 每个命令开始前都会先重新 read 一次拿新鲜令牌（令牌和那次观察绑定，
@@ -696,6 +697,172 @@ def cmd_measure_face():
           f"（蓝/红 {out['blue_red_ratio']}，绿/品红 {out['green_magenta_ratio']}，只记录不判断）")
 
 
+# 批量精修驱动 v1：固定精修值（公开资料 + 官方自然妆配方，待 2–3 张实测）。
+# 曝光/白平衡不动，只修下面这些量。AI 降噪只有全局量；肤色纹理只有按脸量，
+# 没有变体全局量，所以无脸层回退时纹理写不上。
+BATCH_GLOBAL_ALWAYS = {"ai_denoise": 50}  # 全局总写：AI 降噪
+BATCH_FACE = {"skin_evening": 40, "skin_evening_texture": 50,  # 按脸：肤色均匀/纹理、祛痘、内外毛
+              "blemish_removal": 30, "stray_hair_inner": 30, "stray_hair_outer": 30}
+BATCH_GLOBAL_FALLBACK = {"skin_evening": 40, "blemish_removal": 30,  # 无脸层时回退全局（不含纹理）
+                         "stray_hair_inner": 30, "stray_hair_outer": 30}
+
+
+def call_soft(cmd, req=None):
+    """不退出的 CLI 调用（批量驱动用：单张失败记入报告继续跑，不杀掉整批）。
+    返回 (result_dict_or_None, error_str_or_None)。"""
+    args = [PY, "-m", "c1ai", cmd]
+    if req is not None:
+        REQ_FILE.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
+        args += ["--file", str(REQ_FILE)]
+    try:
+        p = subprocess.run(args, cwd=str(ROOT), capture_output=True)
+    except Exception as e:
+        return None, f"CLI 启动失败：{e}"
+    raw = p.stdout
+    if not raw:
+        return None, "CLI 没有输出：" + p.stderr.decode("utf-8", "replace")[:500]
+    try:
+        return json.loads(raw.decode("utf-8")), None
+    except Exception as e:
+        return None, f"CLI 输出不是合法 JSON：{e}"
+
+
+def read_soft(fields, target=None):
+    """不退出的 read：成功返回 observation，失败返回 None。"""
+    req = {"fields": fields}
+    if target is not None:
+        req["target"] = target
+    r, err = call_soft("read", req)
+    if err or not r or r.get("status") != "ok":
+        return None
+    return r
+
+
+def adjust_soft(patch, target):
+    """读现值 → 写固定值 → 回读核对（模块 retouch）。返回 (results, all_ok)，
+    results 是 {字段: {"wanted": 目标, "readback": 回读, "ok": 是否一致}}。"""
+    import math
+    fields = list(patch)
+    obs = read_soft(fields, target)
+    if obs is None:
+        return {f: {"wanted": v, "readback": None, "ok": False, "error": "read 失败"}
+                for f, v in patch.items()}, False
+    token, tgt = obs["observation_token"], obs["target"]
+    req = {"module": "retouch", "patch": {f: round(v, 1) for f, v in patch.items()},
+           "target": tgt, "observation_token": token, "request_id": uuid.uuid4().hex}
+    r, err = call_soft("adjust", req)
+    if err or not r or r.get("status") not in ("completed", "control_confirmed"):
+        return {f: {"wanted": v, "readback": None, "ok": False,
+                    "error": (err or json.dumps((r or {}).get("error", {}), ensure_ascii=False)[:300])}
+                for f, v in patch.items()}, False
+    obs2 = read_soft(fields, tgt)
+    out, all_ok = {}, True
+    for f, v in patch.items():
+        rb = obs2["values"].get(f) if obs2 else None
+        good = rb is not None and math.isclose(rb, v, abs_tol=0.001)
+        out[f] = {"wanted": v, "readback": rb, "ok": good}
+        all_ok = all_ok and good
+    return out, all_ok
+
+
+def faces_write_soft(row_id, field, value):
+    """不退出的 faces write：返回 (readback_or_None, error_str_or_None)。"""
+    r, err = call_soft("faces", {"action": "write", "row_id": row_id, "field": field, "value": value})
+    if err or not r or r.get("status") != "ok":
+        return None, err or json.dumps((r or {}).get("error", {}), ensure_ascii=False)[:300]
+    return (r.get("readback") or {}).get("values", {}).get(field), None
+
+
+def retouch_photo():
+    """处理当前选中的一张照片：读原片 → 克隆 → 检出人脸/脸层 →
+    全局 AI 降噪 → 有脸层按脸写，无脸层回退全局 → 回读核对。
+    返回 (entry, fatal)：entry 记入 batch.json；fatal 为真表示连开始都做不了
+    （比如没选中照片），调用方直接退出。单张内的失败只记 entry，不抛错。"""
+    import math
+    import time
+    entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "status": "failed"}
+    obs = read_soft([])
+    if obs is None:
+        entry["error"] = "读当前照片失败：先在 C1 里选一张照片"
+        return entry, True
+    token, target = obs["observation_token"], obs["target"]
+    entry["original_variant"] = target["variant"]["id"]
+    r, err = call_soft("images", {"action": "create_candidate", "target": target,
+                                  "observation_token": token, "request_id": uuid.uuid4().hex})
+    if err or not r or r.get("status") not in ("completed", "control_confirmed"):
+        entry["error"] = "克隆失败：" + (err or json.dumps((r or {}).get("error", {}), ensure_ascii=False)[:300])
+        return entry, False
+    clone_target = r["after"]["target"]
+    entry["clone_variant"] = clone_target["variant"]["id"]
+    # 克隆后当前目标就是克隆，faces 命令（无 target 参数）直接在克隆上跑。
+    d, _ = call_soft("faces", {"action": "detect"})
+    if d and d.get("status") == "ok":
+        entry["faces_detected"] = max([a.get("count", 0) for a in d.get("attempts", []) if a.get("available")] or [0])
+    else:
+        entry["faces_detected"] = None
+    l, _ = call_soft("faces", {"action": "layers"})
+    layers = [x for x in (l.get("layers", []) if l and l.get("status") == "ok" else []) if x.get("row_id")]
+    entry["layers_total"] = len(l.get("layers", [])) if l and l.get("status") == "ok" else 0
+    entry["layers"] = len(layers)
+    entry["global"], g_ok = adjust_soft(BATCH_GLOBAL_ALWAYS, clone_target)
+    entry["path"] = "per-face" if layers else "global"
+    entry["faces"] = []
+    f_ok = True
+    if layers:
+        # 有脸层只写按脸值，不动全局肤色量（按脸覆盖与全局是替代还是叠加未证实，
+        # 两边同写有翻倍风险）。
+        for layer in layers:
+            row_id = layer["row_id"]
+            fw = {}
+            for field, value in BATCH_FACE.items():
+                rb, werr = faces_write_soft(row_id, field, value)
+                good = werr is None and rb is not None and math.isclose(rb, value, abs_tol=0.001)
+                fw[field] = {"wanted": value, "readback": rb, "ok": good}
+                if werr:
+                    fw[field]["error"] = werr
+                f_ok = f_ok and good
+            entry["faces"].append({"row_id": row_id, "fields": fw})
+    else:
+        entry["global_fallback"], f_ok = adjust_soft(BATCH_GLOBAL_FALLBACK, clone_target)
+    entry["status"] = "ok" if (g_ok and f_ok) else "partial"
+    return entry, False
+
+
+def load_batch_report():
+    p = ROOT / "batch.json"
+    if p.exists():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("runs"), list):
+                return data
+        except Exception:
+            pass
+    return {"driver": "batch-retouch-v1", "runs": []}
+
+
+def cmd_batch():
+    """批量精修驱动 v1：一次处理当前选中的一张照片。
+    曝光/白平衡不动，只做固定精修；失败记入报告继续。
+    多张照片逐张在 C1 里选中再跑，结果都追加到 batch.json。"""
+    entry, fatal = retouch_photo()
+    report = load_batch_report()
+    report["runs"].append(entry)
+    (ROOT / "batch.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"原片 {entry.get('original_variant')} → 克隆 {entry.get('clone_variant')}")
+    print(f"检出 {entry.get('faces_detected')} 张脸，脸层 {entry.get('layers')} 个（共 {entry.get('layers_total')}），走 {entry.get('path')} 路径")
+    for f, v in entry.get("global", {}).items():
+        print(f"  全局 {f}：目标 {v['wanted']}，回读 {v.get('readback')}，{'一致' if v['ok'] else '不一致！'}")
+    for face in entry.get("faces", []):
+        bad = [f for f, v in face["fields"].items() if not v["ok"]]
+        print(f"  脸 {face['row_id']}：{'全部一致' if not bad else '不一致：' + ','.join(bad)}")
+    for f, v in (entry.get("global_fallback") or {}).items():
+        print(f"  全局回退 {f}：目标 {v['wanted']}，回读 {v.get('readback')}，{'一致' if v['ok'] else '不一致！'}")
+    print(f"本张状态：{entry['status']}，累计 {len(report['runs'])} 张，报告 batch.json")
+    if entry["status"] == "failed":
+        print("失败原因：", entry.get("error"))
+        sys.exit(1)
+
+
 def cmd_stale():
     """第 8 项：用 read.json 里保存的旧 Session target/token 试写一次。
     预期被拒绝（target_changed / session_changed）。先在 C1 里切到另一个
@@ -736,6 +903,7 @@ COMMANDS = {
     "faces": lambda a: cmd_faces(a[0] if a else "detect"),
     "measure": lambda a: cmd_measure_face() if a and a[0] == "face" else cmd_measure(),
     "stale": lambda a: cmd_stale(),
+    "batch": lambda a: cmd_batch(),
 }
 
 if __name__ == "__main__":

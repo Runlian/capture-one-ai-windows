@@ -973,10 +973,13 @@ public static class C1NativeEngine
                 facesReadOnly=!write;
                 RequireTarget(request,variant!,document!,write);
                 // 每张脸一个修图层（ICoreRetouchingLayer，66 个属性全可读写）。
-                // 写测试只写 SkinEveningAmount 等 5 个量，范围与变体全局量一致。
+                // 按脸写 SkinEveningAmount 等 6 个量，范围与变体全局量一致。
+                // 肤色纹理的脸层范围未实测，取 -100..100（与身体肤色纹理一致，
+                // 官方配方里纹理用到 -70）；驱动只写 50，落在任何合理范围内。
                 var faceFields=new Dictionary<string,(string Property,double Min,double Max)>
                 {
                     ["skin_evening"]=("SkinEveningAmount",0,100),
+                    ["skin_evening_texture"]=("SkinEveningTexture",-100,100),
                     ["blemish_removal"]=("BlemishRemovalAmount",0,100),
                     ["stray_hair_inner"]=("StrayHairRemovalInnerAmount",0,100),
                     ["stray_hair_outer"]=("StrayHairRemovalOuterAmount",0,100),
@@ -988,7 +991,7 @@ public static class C1NativeEngine
                     string? rep=null;
                     if(face!=null){try{rep=Invoke(face,"StringRepresentationForPersistence")?.ToString();}catch{}}
                     return new {row_id=Member(layer,"RowID")?.ToString(),face_type=face==null?null:Name(face),face_string=rep,
-                        values=new {skin_evening=Member(layer,"SkinEveningAmount"),blemish_removal=Member(layer,"BlemishRemovalAmount"),
+                        values=new {skin_evening=Member(layer,"SkinEveningAmount"),skin_evening_texture=Member(layer,"SkinEveningTexture"),blemish_removal=Member(layer,"BlemishRemovalAmount"),
                             stray_hair_inner=Member(layer,"StrayHairRemovalInnerAmount"),stray_hair_outer=Member(layer,"StrayHairRemovalOuterAmount"),
                             face_skin_tone_lightness=Member(layer,"FaceSkinToneLightness"),retouching_opacity=Member(layer,"RetouchingOpacity")}};
                 }
@@ -1026,7 +1029,7 @@ public static class C1NativeEngine
                 {
                     string rowId=request.GetProperty("row_id").GetString()!;
                     string field=request.GetProperty("field").GetString()!;
-                    if(!faceFields.TryGetValue(field,out var spec))throw new InvalidOperationException("faces write field must be skin_evening, blemish_removal, stray_hair_inner, stray_hair_outer or face_skin_tone_lightness");
+                    if(!faceFields.TryGetValue(field,out var spec))throw new InvalidOperationException("faces write field must be skin_evening, skin_evening_texture, blemish_removal, stray_hair_inner, stray_hair_outer or face_skin_tone_lightness");
                     var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
                     var layer=layers.SingleOrDefault(l=>Member(l,"RowID")?.ToString()==rowId)??throw new InvalidOperationException("no face layer with row_id "+rowId);
                     var prop=Property(layer,spec.Property);

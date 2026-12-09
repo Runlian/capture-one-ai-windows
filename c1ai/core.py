@@ -135,8 +135,8 @@ class Core:
                             request["row_id"] = row_id
                         if not isinstance(row_id, str) or not row_id:
                             raise Refused("invalid_row_id", "faces write needs a nonempty row_id")
-                        if field not in ("skin_evening", "blemish_removal", "stray_hair_inner",
-                                         "stray_hair_outer", "face_skin_tone_lightness"):
+                        if field not in ("skin_evening", "skin_evening_texture", "blemish_removal",
+                                         "stray_hair_inner", "stray_hair_outer", "face_skin_tone_lightness"):
                             raise Refused("invalid_field", "faces write field is not a face-layer field")
                         if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool)):
                             raise Refused("invalid_value", "faces write value must be a number or null")
