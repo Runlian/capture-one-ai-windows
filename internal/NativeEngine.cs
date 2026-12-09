@@ -992,6 +992,10 @@ public static class C1NativeEngine
                             stray_hair_inner=Member(layer,"StrayHairRemovalInnerAmount"),stray_hair_outer=Member(layer,"StrayHairRemovalOuterAmount"),
                             face_skin_tone_lightness=Member(layer,"FaceSkinToneLightness"),retouching_opacity=Member(layer,"RetouchingOpacity")}};
                 }
+                string? FaceString(object f)
+                {
+                    try{return Invoke(f,"StringRepresentationForPersistence")?.ToString();}catch{return null;}
+                }
                 if(action=="detect")
                 {
                     object? coreImage=Member(variant!,"CoreImage");
@@ -1003,7 +1007,7 @@ public static class C1NativeEngine
                             var found=Items(call())!.ToArray();
                             return (object)new {attempt=label,available=true,count=found.Length,
                                 faces=found.Select((f,i)=>new {index=i,type=Name(f),members=RangeMembers(f),
-                                    string_rep=(Func<string?>)(()=>{try{return Invoke(f,"StringRepresentationForPersistence")?.ToString();}catch{return null;}})()}).ToArray()};
+                                    string_rep=FaceString(f)}).ToArray()};
                         }
                         catch(Exception e){return (object)new {attempt=label,available=false,error=(e.InnerException??e).Message};}
                     }
