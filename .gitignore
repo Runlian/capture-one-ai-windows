@@ -49,3 +49,23 @@ internal-token.txt
 candidates.json
 internal-engine.json
 artifacts/
+
+# smoke.py 本地运行记录（别提交）
+/clarity-restore.json
+/clarity.json
+/clone.json
+/context.json
+/curves.json
+/exp-restore.json
+/exp.json
+/levels.json
+/mixer.json
+/operations-exp.json
+/preview.json
+/ranges.json
+/read.json
+/smoke-req.json
+/smoke-state.json
+/stage2-restore.json
+/stage2.json
+/stale.json
