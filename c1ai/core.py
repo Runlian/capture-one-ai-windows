@@ -132,8 +132,8 @@ class Core:
                         if field not in ("skin_evening", "blemish_removal", "stray_hair_inner",
                                          "stray_hair_outer", "face_skin_tone_lightness"):
                             raise Refused("invalid_field", "faces write field is not a face-layer field")
-                        if not isinstance(value, (int, float)) or isinstance(value, bool):
-                            raise Refused("invalid_value", "faces write value must be a number")
+                        if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool)):
+                            raise Refused("invalid_value", "faces write value must be a number or null")
                     probe = getattr(self.backend, "faces", None)
                     if not callable(probe):
                         raise Refused("unsupported", "This backend has no faces probe")

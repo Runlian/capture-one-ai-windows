@@ -1027,14 +1027,27 @@ public static class C1NativeEngine
                     string rowId=request.GetProperty("row_id").GetString()!;
                     string field=request.GetProperty("field").GetString()!;
                     if(!faceFields.TryGetValue(field,out var spec))throw new InvalidOperationException("faces write field must be skin_evening, blemish_removal, stray_hair_inner, stray_hair_outer or face_skin_tone_lightness");
-                    double value=request.GetProperty("value").GetDouble();
-                    if(value<spec.Min||value>spec.Max)throw new InvalidOperationException("faces write value outside range for "+field);
                     var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
                     var layer=layers.SingleOrDefault(l=>Member(l,"RowID")?.ToString()==rowId)??throw new InvalidOperationException("no face layer with row_id "+rowId);
                     var prop=Property(layer,spec.Property);
+                    var valueProp=request.GetProperty("value");
                     dispatched=true;
-                    prop.SetValue(layer,Convert.ChangeType(value,prop.PropertyType,CultureInfo.InvariantCulture));
-                    data=new {target=Target(variant,document),action,row_id=rowId,field,value,readback=FaceSummary(layer)};
+                    object? written;
+                    if(valueProp.ValueKind==JsonValueKind.Null)
+                    {
+                        // 新建的脸层各量都是 null（未覆盖，继承全局值）；写 null 是恢复到未覆盖。
+                        if(Nullable.GetUnderlyingType(prop.PropertyType)==null)throw new InvalidOperationException("faces write cannot clear non-nullable "+field);
+                        prop.SetValue(layer,null);
+                        written=null;
+                    }
+                    else
+                    {
+                        double value=valueProp.GetDouble();
+                        if(value<spec.Min||value>spec.Max)throw new InvalidOperationException("faces write value outside range for "+field);
+                        prop.SetValue(layer,Convert.ChangeType(value,prop.PropertyType,CultureInfo.InvariantCulture));
+                        written=value;
+                    }
+                    data=new {target=Target(variant,document),action,row_id=rowId,field,value=written,readback=FaceSummary(layer)};
                 }
             }
             else

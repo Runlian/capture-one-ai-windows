@@ -419,15 +419,17 @@ def cmd_faces_write():
     layer = r["layers"][0]
     row_id = layer["row_id"]
     before = layer["values"]["skin_evening"]
-    wanted = round(before + 10, 1) if before <= 90 else round(before - 10, 1)
+    base = 0 if before is None else before
+    wanted = round(base + 10, 1) if base <= 90 else round(base - 10, 1)
     w = call("faces", {"action": "write", "row_id": row_id, "field": "skin_evening", "value": wanted}, "faces-write.json")
     if w.get("status") != "ok":
         print("faces 写被拒绝：", json.dumps(w, ensure_ascii=False)[:1000])
         sys.exit(1)
     after = w["readback"]["values"]["skin_evening"]
     print(f"脸 {row_id} 肤色均匀：{before} -> {wanted}，回读：{after}，"
-          f"{'一致' if math.isclose(after, wanted, abs_tol=0.001) else '不一致！'}")
-    w2 = call("faces", {"action": "write", "row_id": row_id, "field": "skin_evening", "value": round(before, 1)}, "faces-write-restore.json")
+          f"{'一致' if after is not None and math.isclose(after, wanted, abs_tol=0.001) else '不一致！'}")
+    w2 = call("faces", {"action": "write", "row_id": row_id, "field": "skin_evening",
+               "value": None if before is None else round(before, 1)}, "faces-write-restore.json")
     if w2.get("status") != "ok":
         print("faces 恢复被拒绝：", json.dumps(w2, ensure_ascii=False)[:1000])
         sys.exit(1)
