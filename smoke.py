@@ -21,7 +21,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试
   .\\.venv\\Scripts\\python.exe smoke.py measure [face]    # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写；face 只测脸部区域
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
-  .\\.venv\\Scripts\\python.exe smoke.py batch          # 批量精修驱动 v1：当前选中照片克隆 → 固定精修 → 报告追加到 batch.json；曝光/白平衡不动
+  .\\.venv\\Scripts\\python.exe smoke.py batch          # 批量精修驱动 v1：当前选中照片克隆 → 全局固定精修（只写全局量，按脸写不进渲染）→ 报告追加到 batch.json；曝光/白平衡不动
   .\\.venv\\Scripts\\python.exe smoke.py retouch <字段> <值>  # 调值试验：当前选中变体（须为克隆/候选）上写一个 retouch 字段，打印 原值 -> 目标，回读；一次只改一项
   .\\.venv\\Scripts\\python.exe smoke.py context
 
@@ -701,13 +701,15 @@ def cmd_measure_face():
 # 批量精修驱动 v1：固定精修值（公开资料 + 官方自然妆配方，待 2–3 张实测）。
 # 曝光/白平衡不动，只修下面这些量。AI 降噪只有全局量；肤色纹理只有按脸量，
 # 没有变体全局量，所以无脸层回退时纹理写不上。
+# 2026-12-09 实测结论：按脸写不进渲染——同一张照片，全局肤色均匀 80 看得见，
+# 按脸肤色均匀 80 看不见（界面也不显示，eeb6d6ac 和 23b96ea2 没有区别）。
+# 所以驱动只写全局量，不再按脸写；肤色纹理暂无全局量，写不上。
 BATCH_GLOBAL_ALWAYS = {"ai_denoise": 50}  # 全局总写：AI 降噪
-BATCH_FACE = {"skin_evening": 80, "skin_evening_texture": 50,  # 按脸：肤色均匀/纹理、祛痘、内外毛
-              "blemish_removal": 30, "stray_hair_inner": 30, "stray_hair_outer": 30}
-BATCH_GLOBAL_FALLBACK = {"skin_evening": 80, "blemish_removal": 30,  # 无脸层时回退全局（不含纹理）
-                         "stray_hair_inner": 30, "stray_hair_outer": 30}
+BATCH_GLOBAL_RETUCH = {"skin_evening": 80, "blemish_removal": 30,  # 全局精修：肤色均匀/祛痘/内外毛
+                       "stray_hair_inner": 30, "stray_hair_outer": 30}
 # 肤色均匀 80 是用户 2026-12-09 实测“80 以上比较顺”后定的（官方自然妆配方是 40，
 # 官方精修配方是 80）；祛痘/杂发 30 仍是起点，干净人像上看不见，得在有瑕疵的照片上试。
+# BATCH_FACE（按脸写）已废弃：faces write 能改层对象、回读一致，但 C1 界面和渲染都不认。
 
 
 def call_soft(cmd, req=None):
@@ -808,31 +810,16 @@ def retouch_photo():
         entry["faces_detected"] = None
     l, _ = call_soft("faces", {"action": "layers"})
     layers = [x for x in (l.get("layers", []) if l and l.get("status") == "ok" else []) if x.get("row_id")]
-    before_face = {x["row_id"]: x.get("values", {}) for x in layers}
     entry["layers_total"] = len(l.get("layers", [])) if l and l.get("status") == "ok" else 0
     entry["layers"] = len(layers)
-    entry["global"], g_ok = adjust_soft(BATCH_GLOBAL_ALWAYS, clone_target)
-    entry["path"] = "per-face" if layers else "global"
+    # 只写全局量：按脸写不进渲染（2026-12-09 实测：同一张照片全局 80 看得见，
+    # 按脸 80 看不见，界面也不显示），写了也是白写，还会让人误以为修过了。
+    # 脸层数只记在报告里，不决定写哪里；肤色纹理没有全局量，这次写不上。
+    entry["path"] = "global"
     entry["faces"] = []
-    f_ok = True
-    if layers:
-        # 有脸层只写按脸值，不动全局肤色量（按脸覆盖与全局是替代还是叠加未证实，
-        # 两边同写有翻倍风险）。
-        for layer in layers:
-            row_id = layer["row_id"]
-            fw = {}
-            for field, value in BATCH_FACE.items():
-                rb, werr = faces_write_soft(row_id, field, value)
-                good = werr is None and rb is not None and math.isclose(rb, value, abs_tol=0.001)
-                fw[field] = {"before": before_face.get(row_id, {}).get(field),
-                             "wanted": value, "readback": rb, "ok": good}
-                if werr:
-                    fw[field]["error"] = werr
-                f_ok = f_ok and good
-            entry["faces"].append({"row_id": row_id, "fields": fw})
-    else:
-        entry["global_fallback"], f_ok = adjust_soft(BATCH_GLOBAL_FALLBACK, clone_target)
-    entry["status"] = "ok" if (g_ok and f_ok) else "partial"
+    entry["per_face_skipped"] = "per-face writes do not render in C1 UI/preview (2026-12-09), global used"
+    entry["global"], g_ok = adjust_soft({**BATCH_GLOBAL_ALWAYS, **BATCH_GLOBAL_RETUCH}, clone_target)
+    entry["status"] = "ok" if g_ok else "partial"
     return entry, False
 
 
