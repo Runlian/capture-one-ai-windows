@@ -261,9 +261,9 @@ class WindowsBackend:
     def strayhair(self, action, observation, no_undo=False):
         return self._model_call({'command': 'strayhair', 'action': action, 'no_undo': bool(no_undo)}, observation)
 
-    def faces(self, action, observation, row_id=None, field=None, value=None):
+    def faces(self, action, observation, row_id=None, field=None, value=None, mechanism=None):
         return self._model_call({'command': 'faces', 'action': action, 'row_id': row_id,
-                                 'field': field, 'value': value}, observation)
+                                 'field': field, 'value': value, 'mechanism': mechanism}, observation)
 
     def write_model(self, patch, before, observation):
         context=getattr(self,'action_context',None)

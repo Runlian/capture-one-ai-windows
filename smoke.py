@@ -18,7 +18,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py ranges          # 第二阶段探针：12 个新修图属性的真实范围，只读
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
   .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear|write  # 杂发探针：查保护遮罩与内外量量程；set 指定保护遮罩；write 内毛写测试
-  .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试
+  .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write|commit sig|<机制> <字段> <值>  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试；commit 试提交机制
   .\\.venv\\Scripts\\python.exe smoke.py measure [face]    # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写；face 只测脸部区域
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py batch          # 批量精修驱动 v1：当前选中照片克隆 → 全局固定精修（只写全局量，按脸写不进渲染）→ 报告追加到 batch.json；曝光/白平衡不动
@@ -380,15 +380,18 @@ def cmd_strayhair(action="status"):
             print(f"{name}: 不可用 — {info.get('error')}")
 
 
-def cmd_faces(action="detect"):
+def cmd_faces(action="detect", rest=None):
     """按人精修运行时探针：detect 检出人脸（三种入口各试一次，逐个隔离报错）；
     layers 列出每张脸的修图层（row_id + 脸 + 关键量）；write 写测试——取第一层，
-    肤色均匀 +10 写、回读、恢复。只在登记过的候选变体上写。"""
+    肤色均匀 +10 写、回读、恢复；commit 提交探针——见 cmd_faces_commit。
+    只在登记过的候选变体上写。"""
     import math
     if action == "write":
         return cmd_faces_write()
+    if action == "commit":
+        return cmd_faces_commit(rest or [])
     if action not in ("detect", "layers"):
-        print("faces 用法：smoke.py faces detect|layers|write")
+        print("faces 用法：smoke.py faces detect|layers|write|commit sig|<机制> <字段> <值>")
         sys.exit(1)
     r = call("faces", {"action": action}, f"faces-{action}.json")
     if r.get("status") != "ok":
@@ -448,6 +451,78 @@ def cmd_faces_write():
         print("faces 恢复被拒绝：", json.dumps(w2, ensure_ascii=False)[:1000])
         sys.exit(1)
     print("恢复后回读肤色均匀:", w2["readback"]["values"]["skin_evening"])
+
+
+# 按脸提交探针：脸层字段及范围（与引擎 faceFields 一致）
+FACE_COMMIT_FIELDS = {"skin_evening": (0, 100), "skin_evening_texture": (-100, 100),
+                      "blemish_removal": (0, 100), "stray_hair_inner": (0, 100),
+                      "stray_hair_outer": (0, 100), "face_skin_tone_lightness": (-100, 100)}
+FACE_COMMIT_MECHANISMS = ("plain", "setvalue", "grouped", "notify", "both")
+
+
+def cmd_faces_commit(rest):
+    """按脸提交探针：先 sig 看提交相关方法的签名；再用一种机制写一个量。
+    故意不恢复——用户要在 C1 界面里看面板值、看画面，才能判断这个机制
+    有没有进渲染。只在登记过的候选变体上写（引擎 RequireTarget 会拦原图）。
+    用法：smoke.py faces commit sig
+          smoke.py faces commit <plain|setvalue|grouped|notify|both> <字段> <值>"""
+    import math
+    if not rest or rest[0] == "sig":
+        r = call("faces", {"action": "commit", "mechanism": "sig"}, "faces-commit-sig.json")
+        if r.get("status") != "ok":
+            print("faces commit sig 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+            sys.exit(1)
+        print(f"修图层 {r.get('count')} 个，取第一层 row_id={r.get('layer_row_id')} 的提交方法签名：")
+        for m in r.get("methods", []):
+            print(f"  {m.get('method')}:")
+            for ov in m.get("overloads", []):
+                params = ", ".join(f"{p.get('type')} {p.get('name')}" for p in ov.get("parameters", []))
+                print(f"    {'泛型 ' if ov.get('generic') else ''}({params})  [{ov.get('declared_on')}]")
+            if not m.get("overloads"):
+                print("    （没有这个方法）")
+        return
+    if len(rest) != 3 or rest[0] not in FACE_COMMIT_MECHANISMS:
+        print("faces commit 用法：smoke.py faces commit sig | <plain|setvalue|grouped|notify|both> <字段> <值>")
+        sys.exit(1)
+    mechanism, field, raw = rest
+    if field not in FACE_COMMIT_FIELDS:
+        print(f"字段不对：{field}，可用：{', '.join(FACE_COMMIT_FIELDS)}")
+        sys.exit(1)
+    try:
+        value = float(raw)
+    except ValueError:
+        print(f"值不是数字：{raw}")
+        sys.exit(1)
+    lo, hi = FACE_COMMIT_FIELDS[field]
+    if not lo <= value <= hi:
+        print(f"值 {value} 超出 {field} 的范围 {lo}..{hi}")
+        sys.exit(1)
+    r = call("faces", {"action": "layers"}, "faces-layers.json")
+    if r.get("status") != "ok" or not r.get("layers"):
+        print("没有修图层，提交探针做不了：", json.dumps(r, ensure_ascii=False)[:500])
+        sys.exit(1)
+    usable = [l for l in r["layers"] if l.get("row_id")]
+    if not usable:
+        print("修图层都在，但没有可用的 row_id，提交探针做不了：",
+              json.dumps(r.get("layers"), ensure_ascii=False)[:800])
+        sys.exit(1)
+    layer = usable[0]
+    row_id = layer["row_id"]
+    before = layer["values"][field]
+    print(f"当前照片变体：{r.get('target', {}).get('variant_uuid')}，"
+          f"机制 {mechanism}，写脸层 row_id={row_id}（共 {len(r['layers'])} 个层，"
+          f"{len(usable)} 个可用）")
+    w = call("faces", {"action": "commit", "mechanism": mechanism, "row_id": row_id,
+              "field": field, "value": value}, "faces-commit.json")
+    if w.get("status") != "ok":
+        print("faces commit 被拒绝：", json.dumps(w, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    after = w["readback"]["values"][field]
+    print(f"[{mechanism}] 脸 {row_id} {field}：{before} -> {value}，回读：{after}，"
+          f"{'一致' if after is not None and math.isclose(after, value, abs_tol=0.001) else '不一致！'}")
+    for s in w.get("steps", []):
+        print(f"  步骤 {s.get('step')}：{'成功' if s.get('ok') else '失败 — ' + str(s.get('error'))}")
+    print("注意：这次不恢复。请在 C1 里看这张脸的面板值和画面，再判断这个机制有没有进渲染。")
 
 
 # 测算探针：曝光/白平衡目标值（只读，不写任何值）
@@ -929,7 +1004,7 @@ COMMANDS = {
     "ranges": lambda a: cmd_ranges(),
     "stage2": lambda a: cmd_stage2(),
     "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
-    "faces": lambda a: cmd_faces(a[0] if a else "detect"),
+    "faces": lambda a: cmd_faces(a[0] if a else "detect", a[1:]),
     "measure": lambda a: cmd_measure_face() if a and a[0] == "face" else cmd_measure(),
     "stale": lambda a: cmd_stale(),
     "batch": lambda a: cmd_batch(),

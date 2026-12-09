@@ -81,3 +81,5 @@ artifacts/
 /measure-face.json
 /measure-face-targets.json
 /batch.json
+/faces-commit.json
+/faces-commit-sig.json

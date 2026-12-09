@@ -121,9 +121,13 @@ class Core:
                                 observation_token=observation["observation_token"])
                 if command == "faces":
                     action = request.get("action", "detect")
-                    if action not in ("detect", "layers", "write"):
-                        raise Refused("invalid_action", "faces action must be detect, layers or write")
-                    if action == "write":
+                    if action not in ("detect", "layers", "write", "commit"):
+                        raise Refused("invalid_action", "faces action must be detect, layers, write or commit")
+                    if action == "commit":
+                        mechanism = request.get("mechanism", "plain")
+                        if mechanism not in ("sig", "plain", "setvalue", "grouped", "notify", "both"):
+                            raise Refused("invalid_mechanism", "faces commit mechanism must be sig, plain, setvalue, grouped, notify or both")
+                    if action == "write" or (action == "commit" and request.get("mechanism", "plain") != "sig"):
                         row_id = request.get("row_id")
                         field = request.get("field")
                         value = request.get("value")
@@ -146,7 +150,8 @@ class Core:
                     observation = self._observe([])
                     self._target(request.get("target"), observation["target"])
                     result = probe(action, observation, request.get("row_id"),
-                                   request.get("field"), request.get("value"))
+                                   request.get("field"), request.get("value"),
+                                   request.get("mechanism") if action == "commit" else None)
                     return dict(result, status="ok", target=observation["target"],
                                 observation_token=observation["observation_token"])
                 if command == "operations":

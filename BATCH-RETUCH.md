@@ -176,3 +176,28 @@
 
 - 用户试 `retouch stray_hair_outer 100`：**完整了**，脸周围的碎发去干净了。固定值外层毛发 80 → **100**。
 - 固定值至此：降噪 50、肤色均匀 80、祛痘 80、外层 100、内毛 80（未验证）。下一步：多张循环。
+
+## 其他精修项：牙齿/眼睛/身体皮肤/肤色（2026-12-09，用户问起）
+
+- 查过探针 v5 和 profile：牙齿（TeethWhiteningBrightness/Desaturation）、眼睛（EyeBright 左右/双眼 虹膜/巩膜）**只有按脸的量，没有全局量**；按脸写目前不进渲染，所以批量暂时加不了，要加得先修好按脸提交机制（另做探针）。
+- 身体皮肤有全局量（body_skin_evening / body_skin_tone_lightness / body_skin_evening_texture，都已在 qualified 字段里），能加进固定值；值没验过，照片里露多少身体皮肤决定它有没有用。
+- 肤色有全局量（all/face_skin_tone_lightness 等），但它是跟着每张照片的光线和肤色走的，固定值容易在别的照片上错——跟曝光一个道理，不建议进固定值。
+
+## 定了：不加其他项，就现在这套（2026-12-09）
+
+- 用户选了“都不加，就现在这套”。固定值锁定：降噪 50、肤色均匀 80、祛痘 80、外层 100、内毛 80（未验证）。
+- 牙齿/眼睛/身体皮肤/肤色都不进固定值。下一步：多张循环。
+
+## 按脸提交探针（2026-12-09）：faces commit
+
+- 背景：faces write 直接改层属性、回读一致，但 C1 界面和渲染都不认。用户选了先修按脸提交（牙齿/眼睛按脸调的前提），多张循环往后放。
+- 探针 v5 只记了方法名，没记签名，所以先 `faces commit sig`（只读）dump 五个方法的重载签名：BeginGroupedAction、EndGroupedAction、UpdateOwningVariantInformation、SetValue、SetValues。
+- 写机制（`smoke.py faces commit <机制> <字段> <值>`，写在当前克隆的第一层，**不恢复**，用户在 C1 里看面板值+画面判断）：
+  - plain：直接改属性（对照组，已知回读一致、界面不认）。
+  - setvalue：调层自己的泛型 SetValue<T>(属性名, 值)，走属性系统。
+  - grouped：BeginGroupedAction → 改属性 → EndGroupedAction。
+  - notify：改属性 → UpdateOwningVariantInformation()。
+  - both：grouped + notify。
+- 每个步骤单独隔离报错：某一步失败也继续写并报回读；end_grouped 如果失败要先重启 C1 再继续。
+- 建议的试法：每种机制单独跑一次 `faces commit <机制> skin_evening 80`（同一张克隆或每机制新克隆），跑完看界面值和画面；界面跟到 80 且画面变了，就是能用的机制。
+- 牙齿/眼睛只有按脸的量，没有全局量——哪个机制赢了，牙齿美白（TeethWhiteningBrightness/Desaturation）和眼睛提亮（EyeBright 左右/双眼 虹膜/巩膜）就能按同样机制写。

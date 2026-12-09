@@ -968,8 +968,17 @@ public static class C1NativeEngine
             else if(command=="faces")
             {
                 string action=request.TryGetProperty("action",out var actionProp)?actionProp.GetString()!:"detect";
-                if(action!="detect"&&action!="layers"&&action!="write")throw new InvalidOperationException("faces action must be detect, layers or write");
-                bool write=action=="write";
+                if(action!="detect"&&action!="layers"&&action!="write"&&action!="commit")throw new InvalidOperationException("faces action must be detect, layers, write or commit");
+                // commit 是按脸提交探针：sig 只读，dump 提交相关方法的签名；
+                // 其他机制都在层上写一个量（写操作，需要登记候选变体）。
+                // 已知事实（2026-12-09 晚）：faces write 直接改属性、回读一致，
+                // 但 C1 界面和渲染都不认——说明改属性没走提交路径。候选机制：
+                // plain（对照组，直接改属性）、setvalue（调层自己的 SetValue<T>）、
+                // grouped（Begin/EndGroupedAction 包起来）、notify（写完调
+                // UpdateOwningVariantInformation）、both（grouped + notify）。
+                string mechanism=action=="commit"?(request.TryGetProperty("mechanism",out var mechProp)?mechProp.GetString()!:"plain"):"";
+                if(action=="commit"&&mechanism!="sig"&&mechanism!="plain"&&mechanism!="setvalue"&&mechanism!="grouped"&&mechanism!="notify"&&mechanism!="both")throw new InvalidOperationException("faces commit mechanism must be sig, plain, setvalue, grouped, notify or both");
+                bool write=action=="write"||(action=="commit"&&mechanism!="sig");
                 facesReadOnly=!write;
                 RequireTarget(request,variant!,document!,write);
                 // 每张脸一个修图层（ICoreRetouchingLayer，66 个属性全可读写）。
@@ -1024,6 +1033,82 @@ public static class C1NativeEngine
                 {
                     var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
                     data=new {target=Target(variant,document),action,count=layers.Length,layers=layers.Select(FaceSummary).ToArray()};
+                }
+                else if(action=="commit")
+                {
+                    var layers=Items(Static("P1.C1.Core.Adjustments.Entries.AdjustmentsClipboardRetouchingLayersEntry","GetFaceLayers",variant!))!.ToArray();
+                    if(layers.Length==0)throw new InvalidOperationException("no face layers on current variant");
+                    var layer=layers[0];
+                    if(mechanism=="sig")
+                    {
+                        // 只读：dump 提交相关方法的重载签名（参数类型），先学会签名再写。
+                        object SigDump(string name)
+                        {
+                            var overloads=new List<object>();
+                            for(Type? t=layer.GetType();t!=null;t=t.BaseType)
+                                foreach(var m in t.GetMethods(Flags|BindingFlags.DeclaredOnly).Where(m=>m.Name==name))
+                                    overloads.Add(new {declared_on=t.FullName,generic=m.IsGenericMethodDefinition,
+                                        parameters=m.GetParameters().Select(p=>new {name=p.Name,type=p.ParameterType.FullName}).ToArray()});
+                            return (object)new {method=name,overloads=overloads.ToArray()};
+                        }
+                        data=new {target=Target(variant,document),action,mechanism,count=layers.Length,layer_row_id=Member(layer,"RowID")?.ToString(),
+                            methods=new[]{SigDump("BeginGroupedAction"),SigDump("EndGroupedAction"),SigDump("UpdateOwningVariantInformation"),SigDump("SetValue"),SigDump("SetValues")}};
+                    }
+                    else
+                    {
+                        string rowId=request.GetProperty("row_id").GetString()!;
+                        string field=request.GetProperty("field").GetString()!;
+                        if(!faceFields.TryGetValue(field,out var spec))throw new InvalidOperationException("faces commit field must be skin_evening, skin_evening_texture, blemish_removal, stray_hair_inner, stray_hair_outer or face_skin_tone_lightness");
+                        layer=layers.SingleOrDefault(l=>Member(l,"RowID")?.ToString()==rowId)??throw new InvalidOperationException("no face layer with row_id "+rowId);
+                        var prop=Property(layer,spec.Property);
+                        var valueProp=request.GetProperty("value");
+                        if(valueProp.ValueKind==JsonValueKind.Null)throw new InvalidOperationException("faces commit cannot clear (null not supported)");
+                        double value=valueProp.GetDouble();
+                        if(value<spec.Min||value>spec.Max)throw new InvalidOperationException("faces commit value outside range for "+field);
+                        var targetType=Nullable.GetUnderlyingType(prop.PropertyType)??prop.PropertyType;
+                        var converted=Convert.ChangeType(value,targetType,CultureInfo.InvariantCulture);
+                        var steps=new List<object>();
+                        object Step(string step,Func<object?> call)
+                        {
+                            try{call();return (object)new {step,ok=true};}
+                            catch(Exception e){return (object)new {step,ok=false,error=(e.InnerException??e).Message};}
+                        }
+                        // 提交方法签名未知（v5 只记了方法名）：先试 0 参数，没有再试
+                        // 1 个 string 参数（传属性名）；都没有就报不可用，不让整次写崩。
+                        object? TryCallZeroOrString(object target,string method,string arg)
+                        {
+                            var type=target.GetType();
+                            var zero=type.GetMethods(Flags).Where(m=>m.Name==method&&m.GetParameters().Length==0).ToArray();
+                            if(zero.Length==1)return zero[0].Invoke(target,null);
+                            if(zero.Length>1)throw new InvalidOperationException(method+" has multiple zero-arg overloads");
+                            var one=type.GetMethods(Flags).Where(m=>m.Name==method&&m.GetParameters().Length==1&&m.GetParameters()[0].ParameterType==typeof(string)).ToArray();
+                            if(one.Length==1)return one[0].Invoke(target,new object[]{arg});
+                            if(one.Length>1)throw new InvalidOperationException(method+" has multiple single-string overloads");
+                            throw new InvalidOperationException(method+" has no zero-arg or single-string overload");
+                        }
+                        dispatched=true;
+                        if(mechanism=="grouped"||mechanism=="both")
+                            steps.Add(Step("begin_grouped",()=>TryCallZeroOrString(layer,"BeginGroupedAction",spec.Property)));
+                        if(mechanism=="setvalue")
+                        {
+                            steps.Add(Step("set_value",()=>{
+                                var generic=layer.GetType().GetMethods(Flags).Where(m=>m.Name=="SetValue"&&m.IsGenericMethodDefinition&&m.GetParameters().Length==2&&m.GetParameters()[0].ParameterType==typeof(string)).ToArray();
+                                if(generic.Length!=1)throw new InvalidOperationException("SetValue<T>(string, T) overload not found uniquely");
+                                generic[0].MakeGenericMethod(targetType).Invoke(layer,new object[]{spec.Property,converted});
+                                return null;
+                            }));
+                        }
+                        else
+                        {
+                            prop.SetValue(layer,converted);
+                            steps.Add(new {step="property_set",ok=true});
+                        }
+                        if(mechanism=="grouped"||mechanism=="both")
+                            steps.Add(Step("end_grouped",()=>TryCallZeroOrString(layer,"EndGroupedAction",spec.Property)));
+                        if(mechanism=="notify"||mechanism=="both")
+                            steps.Add(Step("notify_variant",()=>TryCallZeroOrString(layer,"UpdateOwningVariantInformation",spec.Property)));
+                        data=new {target=Target(variant,document),action,mechanism,row_id=rowId,field,value=value,steps=steps.ToArray(),readback=FaceSummary(layer)};
+                    }
                 }
                 else
                 {
