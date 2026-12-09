@@ -70,3 +70,5 @@ artifacts/
 /stage2.json
 /stale.json
 /strayhair.json
+/strayhair-write.json
+/strayhair-write-restore.json

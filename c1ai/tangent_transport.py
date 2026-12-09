@@ -65,6 +65,8 @@ PARAMETER_RULES = {**{field: ((-50.0, 50.0), MAX_DELTA, TOLERANCE) for field in 
                    "body_skin_evening_texture": ((-100.0, 100.0), 200.0, 0.001),
                    "clean_noise": ((0.0, 100.0), 100.0, 0.001),
                    "color_noise_reduction": ((0.0, 100.0), 100.0, 0.001),
+                   "stray_hair_inner": ((0.0, 100.0), 100.0, 0.001),
+                   "stray_hair_outer": ((0.0, 100.0), 100.0, 0.001),
                    "layer_opacity": ((0.0, 100.0), 100.0, 0.001)}
 
 

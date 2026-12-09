@@ -26,7 +26,8 @@ _MAC_UNVERIFIED_FIELDS = {"clarity", "structure", "dehaze",
                           "face_skin_tone_lightness", "body_skin_evening",
                           "body_skin_tone_lightness", "blemish_removal",
                           "body_skin_evening_texture", "clean_noise",
-                          "color_noise_reduction"}
+                          "color_noise_reduction", "stray_hair_inner",
+                          "stray_hair_outer"}
 SUPPORTED_FIELDS = tuple(f for f in FIELDS if f not in _MAC_UNVERIFIED_FIELDS)
 VERIFIED_FIELDS = frozenset(SUPPORTED_FIELDS)
 SUPPORTED_VERSION = "16.8.6.25"
@@ -52,6 +53,8 @@ FIELD_RANGES = {"exposure": (-4, 4, 0.00001), "contrast": (-50, 50, 0.0001),
                 "body_skin_evening_texture": (-100, 100, 0.0001),
                 "clean_noise": (0, 100, 0.0001),
                 "color_noise_reduction": (0, 100, 0.0001),
+                "stray_hair_inner": (0, 100, 0.0001),
+                "stray_hair_outer": (0, 100, 0.0001),
                 **{f: (-100, 100, 0.0001) for f in FIELDS if f.endswith("_recovery")}}
 
 

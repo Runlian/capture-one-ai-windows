@@ -55,6 +55,8 @@ FIELD_INFO = {
     'body_skin_evening_texture': ('BodySkinToolView', 'BodySkinToolView', '身体肤色纹理', -100, 100, .1),
     'clean_noise': ('DetailsToolView', 'DetailsToolView', '纯净降噪', 0, 100, .1),
     'color_noise_reduction': ('DetailsToolView', 'DetailsToolView', '彩色降噪', 0, 100, .1),
+    'stray_hair_inner': ('RetouchToolView', 'RetouchToolView', '内毛', 0, 100, .1),
+    'stray_hair_outer': ('RetouchToolView', 'RetouchToolView', '外层毛发', 0, 100, .1),
 }
 
 

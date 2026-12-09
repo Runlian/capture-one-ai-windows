@@ -17,7 +17,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py clarity         # 清晰度/结构/去雾（experimental）
   .\\.venv\\Scripts\\python.exe smoke.py ranges          # 第二阶段探针：12 个新修图属性的真实范围，只读
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
-  .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear  # 杂发探针：查保护遮罩与内外量量程；set 把当前图层遮罩指定为保护遮罩
+  .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear|write  # 杂发探针：查保护遮罩与内外量量程；set 指定保护遮罩；write 内毛写测试
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py context
 
@@ -316,12 +316,51 @@ def cmd_ranges():
             print(f"{name}: 不可用 — {info.get('error')}")
 
 
+def cmd_strayhair_write():
+    """杂发写测试（experimental_fields，模块 retouch）：读内外量现值 →
+    内毛 +10 写 → 回读核对 → 恢复原值 → 回读核对。写之前先清掉保护遮罩
+    （界面滑块本来就不需要保护区），只测内毛一根滑杆，外毛只读现值。"""
+    import math
+    r = call("strayhair", {"action": "clear_mask"}, "strayhair.json")
+    if r.get("status") != "ok":
+        print("清除保护遮罩被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    print("保护遮罩已清除:", r.get("protection_mask_uuid"))
+    obs = fresh_read(fields=STRAYHAIR_FIELDS)
+    token, target = token_target(obs)
+    vals = obs["values"]
+    print("现值：", {k: vals.get(k) for k in STRAYHAIR_FIELDS})
+    before = vals["stray_hair_inner"]
+    wanted = round(before + 10, 1) if before <= 90 else round(before - 10, 1)
+    req = {"module": "retouch", "patch": {"stray_hair_inner": wanted},
+           "target": target, "observation_token": token,
+           "request_id": uuid.uuid4().hex}
+    ok(call("adjust", req, "strayhair-write.json"), f"adjust 内毛 {before} -> {wanted}")
+    obs2 = fresh_read(fields=STRAYHAIR_FIELDS, target=target)
+    after = obs2["values"]["stray_hair_inner"]
+    print(f"内毛：{before} -> {wanted}，回读：{after}，"
+          f"{'一致' if math.isclose(after, wanted, abs_tol=0.001) else '不一致！'}")
+    token2, target2 = token_target(obs2)
+    req2 = {"module": "retouch", "patch": {"stray_hair_inner": round(before, 1)},
+            "target": target2, "observation_token": token2,
+            "request_id": uuid.uuid4().hex}
+    ok(call("adjust", req2, "strayhair-write-restore.json"), f"adjust 内毛恢复为 {before}")
+    obs3 = fresh_read(fields=["stray_hair_inner"], target=target2)
+    print("恢复后回读内毛:", obs3["values"]["stray_hair_inner"])
+
+
+STRAYHAIR_FIELDS = ["stray_hair_inner", "stray_hair_outer"]
+
+
 def cmd_strayhair(action="status"):
     """杂发运行时探针：查当前保护遮罩 + 内外量现值 + 两者量程。
     set：把当前活动图层的遮罩指定为保护遮罩（只写登记过的候选变体，可撤销）；
-    clear：清除保护遮罩。set/clear 后立即重读量程，看 GlobalRange 是否从 0-0 变成可用范围。"""
+    clear：清除保护遮罩。set/clear 后立即重读量程，看 GlobalRange 是否从 0-0 变成可用范围。
+    write：内毛写测试（先清保护遮罩，写 +10、回读、恢复），见 cmd_strayhair_write。"""
+    if action == "write":
+        return cmd_strayhair_write()
     if action not in ("status", "set", "clear"):
-        print("strayhair 用法：smoke.py strayhair status|set|clear")
+        print("strayhair 用法：smoke.py strayhair status|set|clear|write")
         sys.exit(1)
     r = call("strayhair", {"action": "set_mask" if action == "set" else "clear_mask" if action == "clear" else "status"}, "strayhair.json")
     if r.get("status") != "ok":
