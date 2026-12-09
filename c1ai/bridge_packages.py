@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 import uuid
 import zipfile
 
-REPOSITORY = 'ggssghatsys-beep/capture-one-ai-windows'
+REPOSITORY = 'Runlian/capture-one-ai-windows'
 RELEASES = f'https://api.github.com/repos/{REPOSITORY}/releases?per_page=10'
 MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
