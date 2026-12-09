@@ -21,8 +21,8 @@
       "capture_one_version": "16.9.2.3976",
       "runtime_major": 10,
       "profile": "config/native-profile-16.9.2.json",
-      "qualification": "community_probe_verified",
-      "evidence": "Metadata-only signature verification vs 0.4.0a4 NativeEngine.cs (13/13 key types, 36/36 members, 16/16 Static signatures, Invoke arity check, SafeHandle-inherited DangerousGetHandle, ActiveLayer confirmed). Live smoke test pending."
+      "qualification": "bounded_live_verified",
+      "evidence": "Metadata-only signature verification vs 0.4.0a4 NativeEngine.cs (13/13 key types, 36/36 members, 16/16 Static signatures, Invoke arity check, SafeHandle-inherited DangerousGetHandle, ActiveLayer confirmed). Live smoke test passed 2026-12-09 on Windows + Capture One 16.9.2.3976, copied test Session: context/read/preview/clone/expose-restore/curves-levels-mixer/masks, clarity 0->10 readback, Stage 2 AI denoise 50->60 readback, stale-observation refusal target_changed. 8/8 items."
     }
   ]
 }

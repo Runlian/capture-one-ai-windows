@@ -53,6 +53,8 @@
 
 第 8 项 `smoke.py stale` 要在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝；切回原 Session、重新 read 后写应恢复。
 
+**8 项已于 2026-12-09 全部通过**（context、read、preview、clone、曝光写/恢复、曲线/色阶/混色器、遮罩、stale 拒绝 `target_changed`）。适配器 `windows-16.9.2.3976-srgb1` 定级 `bounded_live_verified`（`config/bridge-compatibility.json`）。注意：第一次 stale 曾出现旧凭据写成功，是因为当时 C1 里的选中状态根本没换（仍在 C1Test、06.CR2 [2]），旧凭据不算“旧”；真正切走选中目标后，拒绝如期发生。仍只在复制的测试 Session 上验证，未在正式 Session 上跑过。
+
 ## 升级依据（探针结果）
 
 16.9.2 的签名探针（v1–v3b，只读）结论：13/13 关键类型、36/36 引擎成员、16/16 静态调用签名都对得上，没有发现阻断项。`DangerousGetHandle` 走 `SafeHandle` 继承，`ActiveLayer` 已确认，`ProcessingJobTypes` 是嵌套类型探针盲区——后来真实预览跑通，已不是问题。探针报告在原补丁包里，不随本树分发。
