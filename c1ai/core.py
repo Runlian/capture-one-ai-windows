@@ -127,6 +127,12 @@ class Core:
                         row_id = request.get("row_id")
                         field = request.get("field")
                         value = request.get("value")
+                        # RowID 在 C1 里是数字；引擎侧一律转字符串返回，但别的调用方
+                        # 也可能直接传数字。先归一化成字符串再校验，免得被拒时
+                        # 看不出是类型问题还是真没拿到层。
+                        if isinstance(row_id, int) and not isinstance(row_id, bool):
+                            row_id = str(row_id)
+                            request["row_id"] = row_id
                         if not isinstance(row_id, str) or not row_id:
                             raise Refused("invalid_row_id", "faces write needs a nonempty row_id")
                         if field not in ("skin_evening", "blemish_removal", "stray_hair_inner",

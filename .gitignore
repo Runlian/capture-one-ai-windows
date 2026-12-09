@@ -76,3 +76,5 @@ artifacts/
 /faces-layers.json
 /faces-write.json
 /faces-write-restore.json
+/measure.json
+/measure-targets.json

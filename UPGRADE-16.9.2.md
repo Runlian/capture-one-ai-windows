@@ -63,8 +63,9 @@ v5 报告证实每张脸一个 `ICoreRetouchingLayer`（66 个属性全可读写
 - `layers`（只读）：`GetFaceLayers(variant)` 列出每张脸的修图层（row_id + 脸 + 肤色均匀/祛斑/杂发内外/肤色亮度/透明度）。
 - `write`（只写登记过的候选变体）：按 row_id 取一层，写 5 个量之一（肤色均匀、祛斑、杂发内/外 0–100，肤色亮度 -100–100），范围在引擎内校验，写后回读。
 - `smoke.py faces write` 做写测试：取第一层，肤色均匀 +10 写、回读、恢复。
+- **实测 2026-12-09：`faces detect` 已通。** `FaceDetectionExecutor.GetOrDetectFaces(CoreImage)` 和 `GetFaces(CoreImage)` 各检出 1 张脸（置信度 0.999）：McFace 有 BoundingBox、双眼/鼻/嘴角/头顶坐标；IC_DetectedFace 有 faceTopLeft/宽高、眼鼻嘴坐标、confidence。`FaceDetector.GetFaces(CoreImage.Handle)` 不可用——`CoreImage.Handle` 是 `ImageCoreImage` 对象，不是方法要的 `ImageCoreImageHandle` 类型；前两个入口够用，第三个不用修。`faces layers` 实测 2026-12-09：**0 个层**——`GetFaceLayers` 只返回已建好的修图层，光检出脸不会建层；得先在 C1 界面里打开修饰工具、点那张脸建层（或桥调 `RetouchingMaskCreator.CreateLayersIfNeeded`，其构造和调用签名 v5 没采到，需补探）。在界面建层后 `faces layers` 列出 1 个层（row_id=4，脸的持久化字符串是 19 个分号隔开的数：人脸框、眼鼻嘴坐标、置信度……）；**层上 6 个量全是 null**——新建脸层的量是“未覆盖”，继承变体全局值。`faces write` 第一次被干净拒绝（2026-12-09）："writes require a registered test candidate"——界面里建层的照片是原片，不是登记过的克隆，写保护按设计拒绝，未改动任何东西。正确顺序：先 `smoke.py clone`（克隆当前这张有人脸的照片，克隆应继承脸层），再 `smoke.py faces write`；若克隆没继承层，在克隆上重新建层。克隆实测成功（新变体 `eee2dcff…`，脸层已继承，row_id=6，值仍是 null），但写被拒 `InvalidCastException: Invalid cast from 'System.Double' to 'System.Nullable<System.Single>'`——层属性是可空 Single，`Convert.ChangeType` 不能直接转 Nullable 类型。已修：先转到底层 Single 再由 `SetValue` 装箱（`d28e4be6`，待重跑）。注：写失败报的是 `outcome_unknown`，但转换在 `SetValue` 之前抛，实际没写进去，事后 `layers` 仍显示 null 佐证。**写测试已于 2026-12-09 真机通过：** 脸层 row_id=8，肤色均匀 null→10 回读 10 一致，恢复后回读 null（回到未覆盖）。按人精修的检出、列层、写、回读、恢复全链路已通。另：RowID 不稳定（同一张脸历次是 4、6、8），按脸匹配要用脸的持久化字符串，不要用 RowID。29430b7 的加固（跳过无 row_id 的层、打印变体/层、数字 row_id 归一化）未推，写测试没它也通了，作为健壮性改进随下次推送一起上。
 
-批量设计见 `BATCH-RETUCH.md`。性别仍无解：C1 程序集里没有 Gender，按人调通之后性别判断另想办法。
+批量设计见 `BATCH-RETUCH.md`。测算探针 `smoke.py measure`（只读）：`analyze_image` 取整图统计，线性亮度中位 → 目标 18% 灰算曝光偏移（限幅 ±1.5EV），通道均值比给白平衡方向（K/色相数值未标定）；纯函数 10 个用例本地通过，真机未跑。性别仍无解：C1 程序集里没有 Gender，按人调通之后性别判断另想办法。
 
 ## 杂发修图（已完成，2026-12-09）
 

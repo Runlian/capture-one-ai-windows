@@ -19,6 +19,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
   .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear|write  # 杂发探针：查保护遮罩与内外量量程；set 指定保护遮罩；write 内毛写测试
   .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试
+  .\\.venv\\Scripts\\python.exe smoke.py measure         # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py context
 
@@ -416,8 +417,19 @@ def cmd_faces_write():
     if r.get("status") != "ok" or not r.get("layers"):
         print("没有修图层，写测试做不了：", json.dumps(r, ensure_ascii=False)[:500])
         sys.exit(1)
-    layer = r["layers"][0]
+    # 层可能存在但 RowID 为空（比如重启后 C1 选中的照片变了，或层还没落盘）：
+    # 旧写法直接取第一层的 row_id，空值会一路传到引擎前被拒 invalid_row_id，
+    # 还看不出当时选的是哪张照片。只挑有可用 row_id 的层，并先打印出来。
+    usable = [l for l in r["layers"] if l.get("row_id")]
+    if not usable:
+        print("修图层都在，但没有可用的 row_id，写测试做不了：",
+              json.dumps(r.get("layers"), ensure_ascii=False)[:800])
+        sys.exit(1)
+    layer = usable[0]
     row_id = layer["row_id"]
+    print(f"当前照片变体：{r.get('target', {}).get('variant_uuid')}，"
+          f"写脸层 row_id={row_id}（共 {len(r['layers'])} 个层，"
+          f"{len(usable)} 个可用）")
     before = layer["values"]["skin_evening"]
     base = 0 if before is None else before
     wanted = round(base + 10, 1) if base <= 90 else round(base - 10, 1)
@@ -434,6 +446,110 @@ def cmd_faces_write():
         print("faces 恢复被拒绝：", json.dumps(w2, ensure_ascii=False)[:1000])
         sys.exit(1)
     print("恢复后回读肤色均匀:", w2["readback"]["values"]["skin_evening"])
+
+
+# 测算探针：曝光/白平衡目标值（只读，不写任何值）
+MEASURE_TARGET_LINEAR_MEDIAN = 0.18  # 目标线性亮度中位：18% 灰
+MEASURE_MAX_SHIFT_EV = 1.5           # 单张曝光偏移限幅（EV）
+
+
+def _srgb_to_linear(c):
+    """sRGB 编码值（0..1）转线性光，供白平衡方向判断用。"""
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def compute_measure_targets(stats, cur_exp):
+    """纯函数：从 analyze_image 的统计量算曝光/白平衡目标。stats 是
+    analysis['region']['statistics']，各量是 0..100 的百分比。
+    曝光：线性亮度中位 → 目标 18% 灰，EV = log2(目标/现值)，限幅 ±1.5EV，
+    再限在曝光字段范围 ±4 内；另给均值版偏移作对照。高光已裁切 ≥5% 时不提亮，
+    过半像素接近黑时不压暗。白平衡只给方向（K/色相的数值映射未标定）。"""
+    import math
+    lin = stats["linear_luminance"]
+    pct = lin["percentiles_percent"]
+    med = pct["P50"] / 100.0
+    mean = lin["mean_percent"] / 100.0
+    near_white = lin["near_white_percent"]
+    near_black = lin["near_black_percent"]
+    shift_med = math.log2(MEASURE_TARGET_LINEAR_MEDIAN / med) if med > 0 else None
+    shift_mean = math.log2(MEASURE_TARGET_LINEAR_MEDIAN / mean) if mean > 0 else None
+    shift = None
+    guard = None
+    if shift_med is not None:
+        shift = max(-MEASURE_MAX_SHIFT_EV, min(MEASURE_MAX_SHIFT_EV, shift_med))
+        if shift > 0 and near_white >= 5:
+            shift = 0.0
+            guard = "高光已裁切>=5%，不提亮"
+        elif shift < 0 and near_black >= 50:
+            shift = 0.0
+            guard = "过半像素接近黑，不压暗"
+    target_exp = None if shift is None else round(max(-4, min(4, cur_exp + shift)), 2)
+    r = _srgb_to_linear(stats["red"]["mean_percent"] / 100.0)
+    g = _srgb_to_linear(stats["green"]["mean_percent"] / 100.0)
+    b = _srgb_to_linear(stats["blue"]["mean_percent"] / 100.0)
+    br = b / r if r > 0 else None
+    gm = g / ((r + b) / 2) if (r + b) > 0 else None
+    return {
+        "linear_luminance_median_percent": pct["P50"],
+        "linear_luminance_mean_percent": lin["mean_percent"],
+        "linear_luminance_p5_p95_percent": [pct["P5"], pct["P95"]],
+        "near_black_percent": near_black,
+        "near_white_percent": near_white,
+        "target_linear_median": MEASURE_TARGET_LINEAR_MEDIAN,
+        "exposure_shift_ev_median": None if shift_med is None else round(shift_med, 2),
+        "exposure_shift_ev_mean": None if shift_mean is None else round(shift_mean, 2),
+        "exposure_shift_ev_applied": None if shift is None else round(shift, 2),
+        "exposure_target": target_exp,
+        "exposure_guard": guard,
+        "channel_means_percent": {k: stats[k]["mean_percent"] for k in ("red", "green", "blue")},
+        "blue_red_ratio": None if br is None else round(br, 3),
+        "warm_cool": "偏暖，建议降温" if br is not None and br < 0.9 else ("偏冷，建议升温" if br is not None and br > 1.1 else "中性"),
+        "green_magenta_ratio": None if gm is None else round(gm, 3),
+        "green_magenta": "偏绿，建议加品红" if gm is not None and gm > 1.05 else ("偏品红，建议减品红" if gm is not None and gm < 0.95 else "中性"),
+    }
+
+
+def cmd_measure():
+    """测算探针（只读，不写任何值）：读当前曝光/白平衡现值 → analyze_image
+    取整图统计 → 算曝光目标值和白平衡方向，打印并存 measure-targets.json。
+    在当前选中的照片上跑；先在 C1 里选好一张测试照（克隆或原片都行，只读）。"""
+    obs_exp = fresh_read("exposure")
+    token, target = token_target(obs_exp)
+    cur_exp = obs_exp["values"]["exposure"]
+    obs_wb = fresh_read("white_balance", target)
+    token, target = token_target(obs_wb)
+    cur_temp = obs_wb["values"]["temperature"]
+    cur_tint = obs_wb["values"]["tint"]
+    print(f"现值：曝光 {cur_exp}，色温 {cur_temp}K，色调 {cur_tint}")
+    req = {"action": "refresh", "precision": "exact", "source": "native",
+           "analysis_scope": "image", "target": target}
+    r = call("analyze_image", req, "measure.json")
+    if r.get("status") not in ("ok", "ready"):
+        print("analyze_image 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    stats = (r.get("analysis", {}).get("region", {}) or {}).get("statistics")
+    if not stats:
+        print("analyze_image 没有返回统计量：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    out = compute_measure_targets(stats, cur_exp)
+    out.update({"current_exposure": cur_exp, "current_temperature": cur_temp,
+                "current_tint": cur_tint, "variant": target["variant"]["id"]})
+    (ROOT / "measure-targets.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"线性亮度：中位 {out['linear_luminance_median_percent']:.1f}%，"
+          f"均值 {out['linear_luminance_mean_percent']:.1f}%，"
+          f"P5/P95 {out['linear_luminance_p5_p95_percent'][0]:.1f}/{out['linear_luminance_p5_p95_percent'][1]:.1f}%")
+    print(f"接近黑/白：{out['near_black_percent']:.1f}% / {out['near_white_percent']:.1f}%")
+    if out["exposure_target"] is None:
+        print("曝光：画面太暗，算不出偏移")
+    else:
+        print(f"曝光：中位算 {out['exposure_shift_ev_median']}EV，均值算 {out['exposure_shift_ev_mean']}EV，"
+              f"采用 {out['exposure_shift_ev_applied']}EV → 目标曝光 {out['exposure_target']}"
+              + (f"（{out['exposure_guard']}）" if out["exposure_guard"] else ""))
+    print(f"通道均值 R/G/B：{out['channel_means_percent']['red']:.1f} / "
+          f"{out['channel_means_percent']['green']:.1f} / {out['channel_means_percent']['blue']:.1f}")
+    print(f"白平衡：{out['warm_cool']}（蓝/红 {out['blue_red_ratio']}），"
+          f"{out['green_magenta']}（绿/品红 {out['green_magenta_ratio']}）——只给方向，K/色相数值未标定")
 
 
 def cmd_stale():
@@ -474,6 +590,7 @@ COMMANDS = {
     "stage2": lambda a: cmd_stage2(),
     "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
     "faces": lambda a: cmd_faces(a[0] if a else "detect"),
+    "measure": lambda a: cmd_measure(),
     "stale": lambda a: cmd_stale(),
 }
 
