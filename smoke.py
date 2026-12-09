@@ -22,6 +22,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py measure [face]    # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写；face 只测脸部区域
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py batch          # 批量精修驱动 v1：当前选中照片克隆 → 固定精修 → 报告追加到 batch.json；曝光/白平衡不动
+  .\\.venv\\Scripts\\python.exe smoke.py retouch <字段> <值>  # 调值试验：当前选中变体（须为克隆/候选）上写一个 retouch 字段，打印 原值 -> 目标，回读；一次只改一项
   .\\.venv\\Scripts\\python.exe smoke.py context
 
 每个命令开始前都会先重新 read 一次拿新鲜令牌（令牌和那次观察绑定，
@@ -845,6 +846,39 @@ def load_batch_report():
     return {"driver": "batch-retouch-v1", "runs": []}
 
 
+# retouch 模块 12 个字段的量程（与 native-profile-16.9.2.json 的 qualified 字段一致）。
+RETOUCH_FIELDS = {"ai_denoise": (0, 100), "skin_evening": (0, 100),
+                  "all_skin_tone_lightness": (-100, 100), "face_skin_tone_lightness": (-100, 100),
+                  "body_skin_evening": (0, 100), "body_skin_tone_lightness": (-100, 100),
+                  "blemish_removal": (0, 100), "body_skin_evening_texture": (-100, 100),
+                  "clean_noise": (0, 100), "color_noise_reduction": (0, 100),
+                  "stray_hair_inner": (0, 100), "stray_hair_outer": (0, 100)}
+
+
+def cmd_retouch(field, value):
+    """调值试验：在当前选中变体上写一个 retouch 字段，打印 原值 -> 目标，回读。
+    一次只改一项，看一眼画面就知道这项到底显不显眼。原片会被候选守卫拒绝，
+    所以只能写在克隆上；写完不恢复，克隆用完可直接删。"""
+    if field not in RETOUCH_FIELDS:
+        print(f"未知字段 {field}，可用：{', '.join(sorted(RETOUCH_FIELDS))}")
+        sys.exit(1)
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        print(f"值必须是数字：{value}")
+        sys.exit(1)
+    lo, hi = RETOUCH_FIELDS[field]
+    if not (lo <= v <= hi):
+        print(f"{field} 范围 {lo}..{hi}，{v} 超出")
+        sys.exit(1)
+    results, ok = adjust_soft({field: v}, None)
+    r = results[field]
+    print(f"{field}：{r.get('before')} -> {r['wanted']}，回读 {r.get('readback')}，"
+          f"{'一致' if r['ok'] else '不一致！'}" + (f"（{r['error']}）" if r.get('error') else ""))
+    if not ok:
+        sys.exit(1)
+
+
 def cmd_batch():
     """批量精修驱动 v1：一次处理当前选中的一张照片。
     曝光/白平衡不动，只做固定精修；失败记入报告继续。
@@ -910,6 +944,7 @@ COMMANDS = {
     "measure": lambda a: cmd_measure_face() if a and a[0] == "face" else cmd_measure(),
     "stale": lambda a: cmd_stale(),
     "batch": lambda a: cmd_batch(),
+    "retouch": lambda a: cmd_retouch(a[0] if a else "", a[1] if len(a) > 1 else ""),
 }
 
 if __name__ == "__main__":
