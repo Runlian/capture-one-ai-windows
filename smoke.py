@@ -740,19 +740,22 @@ def read_soft(fields, target=None):
 
 def adjust_soft(patch, target):
     """读现值 → 写固定值 → 回读核对（模块 retouch）。返回 (results, all_ok)，
-    results 是 {字段: {"wanted": 目标, "readback": 回读, "ok": 是否一致}}。"""
+    results 是 {字段: {"before": 现值, "wanted": 目标, "readback": 回读, "ok": 是否一致}}。
+    before 必须记下来：回读只证明模型值等于目标，不证明值变过——
+    before==wanted 时这次写就是无变化，肉眼看不出区别是正常的。"""
     import math
     fields = list(patch)
     obs = read_soft(fields, target)
     if obs is None:
-        return {f: {"wanted": v, "readback": None, "ok": False, "error": "read 失败"}
+        return {f: {"before": None, "wanted": v, "readback": None, "ok": False, "error": "read 失败"}
                 for f, v in patch.items()}, False
     token, tgt = obs["observation_token"], obs["target"]
+    before = obs["values"]
     req = {"module": "retouch", "patch": {f: round(v, 1) for f, v in patch.items()},
            "target": tgt, "observation_token": token, "request_id": uuid.uuid4().hex}
     r, err = call_soft("adjust", req)
     if err or not r or r.get("status") not in ("completed", "control_confirmed"):
-        return {f: {"wanted": v, "readback": None, "ok": False,
+        return {f: {"before": before.get(f), "wanted": v, "readback": None, "ok": False,
                     "error": (err or json.dumps((r or {}).get("error", {}), ensure_ascii=False)[:300])}
                 for f, v in patch.items()}, False
     obs2 = read_soft(fields, tgt)
@@ -760,7 +763,7 @@ def adjust_soft(patch, target):
     for f, v in patch.items():
         rb = obs2["values"].get(f) if obs2 else None
         good = rb is not None and math.isclose(rb, v, abs_tol=0.001)
-        out[f] = {"wanted": v, "readback": rb, "ok": good}
+        out[f] = {"before": before.get(f), "wanted": v, "readback": rb, "ok": good}
         all_ok = all_ok and good
     return out, all_ok
 
@@ -802,6 +805,7 @@ def retouch_photo():
         entry["faces_detected"] = None
     l, _ = call_soft("faces", {"action": "layers"})
     layers = [x for x in (l.get("layers", []) if l and l.get("status") == "ok" else []) if x.get("row_id")]
+    before_face = {x["row_id"]: x.get("values", {}) for x in layers}
     entry["layers_total"] = len(l.get("layers", [])) if l and l.get("status") == "ok" else 0
     entry["layers"] = len(layers)
     entry["global"], g_ok = adjust_soft(BATCH_GLOBAL_ALWAYS, clone_target)
@@ -817,7 +821,8 @@ def retouch_photo():
             for field, value in BATCH_FACE.items():
                 rb, werr = faces_write_soft(row_id, field, value)
                 good = werr is None and rb is not None and math.isclose(rb, value, abs_tol=0.001)
-                fw[field] = {"wanted": value, "readback": rb, "ok": good}
+                fw[field] = {"before": before_face.get(row_id, {}).get(field),
+                             "wanted": value, "readback": rb, "ok": good}
                 if werr:
                     fw[field]["error"] = werr
                 f_ok = f_ok and good
@@ -851,12 +856,13 @@ def cmd_batch():
     print(f"原片 {entry.get('original_variant')} → 克隆 {entry.get('clone_variant')}")
     print(f"检出 {entry.get('faces_detected')} 张脸，脸层 {entry.get('layers')} 个（共 {entry.get('layers_total')}），走 {entry.get('path')} 路径")
     for f, v in entry.get("global", {}).items():
-        print(f"  全局 {f}：目标 {v['wanted']}，回读 {v.get('readback')}，{'一致' if v['ok'] else '不一致！'}")
+        print(f"  全局 {f}：{v.get('before')} -> {v['wanted']}，回读 {v.get('readback')}，{'一致' if v['ok'] else '不一致！'}")
     for face in entry.get("faces", []):
+        parts = ", ".join(f"{f} {v.get('before')}->{v['wanted']}" for f, v in face["fields"].items())
         bad = [f for f, v in face["fields"].items() if not v["ok"]]
-        print(f"  脸 {face['row_id']}：{'全部一致' if not bad else '不一致：' + ','.join(bad)}")
+        print(f"  脸 {face['row_id']}：{parts}，回读{'一致' if not bad else '不一致：' + ','.join(bad)}")
     for f, v in (entry.get("global_fallback") or {}).items():
-        print(f"  全局回退 {f}：目标 {v['wanted']}，回读 {v.get('readback')}，{'一致' if v['ok'] else '不一致！'}")
+        print(f"  全局回退 {f}：{v.get('before')} -> {v['wanted']}，回读 {v.get('readback')}，{'一致' if v['ok'] else '不一致！'}")
     print(f"本张状态：{entry['status']}，累计 {len(report['runs'])} 张，报告 batch.json")
     if entry["status"] == "failed":
         print("失败原因：", entry.get("error"))
