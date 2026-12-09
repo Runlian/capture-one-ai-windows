@@ -42,6 +42,19 @@ FIELD_INFO = {
     'shadow_recovery': ('ShadowHighlightToolView', 'ShadowHighlightToolView', '阴影', -100, 100, .1),
     'white_recovery': ('ShadowHighlightToolView', 'ShadowHighlightToolView', '白色', -100, 100, .1),
     'black_recovery': ('ShadowHighlightToolView', 'ShadowHighlightToolView', '黑色', -100, 100, .1),
+    'clarity': ('ClarityToolView', 'ClarityToolView', '清晰度', -100, 100, .1),
+    'structure': ('ClarityToolView', 'ClarityToolView', '结构', -100, 100, .1),
+    'dehaze': ('ClarityToolView', 'ClarityToolView', '去雾', -100, 100, .1),
+    'ai_denoise': ('DetailsToolView', 'DetailsToolView', 'AI 降噪', 0, 100, .1),
+    'skin_evening': ('SkinToneToolView', 'SkinToneToolView', '肤色均匀', 0, 100, .1),
+    'all_skin_tone_lightness': ('SkinToneToolView', 'SkinToneToolView', '肤色亮度（全部）', -100, 100, .1),
+    'face_skin_tone_lightness': ('SkinToneToolView', 'SkinToneToolView', '肤色亮度（面部）', -100, 100, .1),
+    'body_skin_evening': ('BodySkinToolView', 'BodySkinToolView', '身体肤色均匀', 0, 100, .1),
+    'body_skin_tone_lightness': ('BodySkinToolView', 'BodySkinToolView', '身体肤色亮度', -100, 100, .1),
+    'blemish_removal': ('BlemishToolView', 'BlemishToolView', '瑕疵去除', 0, 100, .1),
+    'body_skin_evening_texture': ('BodySkinToolView', 'BodySkinToolView', '身体肤色纹理', -100, 100, .1),
+    'clean_noise': ('DetailsToolView', 'DetailsToolView', '纯净降噪', 0, 100, .1),
+    'color_noise_reduction': ('DetailsToolView', 'DetailsToolView', '彩色降噪', 0, 100, .1),
 }
 
 
@@ -239,6 +252,9 @@ class WindowsBackend:
 
     def read_model(self, fields, observation):
         return self._model_call({'command':'read','fields':list(fields)},observation)['values']
+
+    def property_ranges(self, properties, observation):
+        return self._model_call({'command': 'ranges', 'properties': list(properties)}, observation)
 
     def write_model(self, patch, before, observation):
         context=getattr(self,'action_context',None)

@@ -52,6 +52,19 @@ PARAMETER_RULES = {**{field: ((-50.0, 50.0), MAX_DELTA, TOLERANCE) for field in 
                    "shadow_recovery": ((-100.0, 100.0), 200.0, 0.001),
                    "white_recovery": ((-100.0, 100.0), 200.0, 0.001),
                    "black_recovery": ((-100.0, 100.0), 200.0, 0.001),
+                   "clarity": ((-100.0, 100.0), 200.0, 0.001),
+                   "structure": ((-100.0, 100.0), 200.0, 0.001),
+                   "dehaze": ((-100.0, 100.0), 200.0, 0.001),
+                   "ai_denoise": ((0.0, 100.0), 100.0, 0.001),
+                   "skin_evening": ((0.0, 100.0), 100.0, 0.001),
+                   "all_skin_tone_lightness": ((-100.0, 100.0), 200.0, 0.001),
+                   "face_skin_tone_lightness": ((-100.0, 100.0), 200.0, 0.001),
+                   "body_skin_evening": ((0.0, 100.0), 100.0, 0.001),
+                   "body_skin_tone_lightness": ((-100.0, 100.0), 200.0, 0.001),
+                   "blemish_removal": ((0.0, 100.0), 100.0, 0.001),
+                   "body_skin_evening_texture": ((-100.0, 100.0), 200.0, 0.001),
+                   "clean_noise": ((0.0, 100.0), 100.0, 0.001),
+                   "color_noise_reduction": ((0.0, 100.0), 100.0, 0.001),
                    "layer_opacity": ((0.0, 100.0), 100.0, 0.001)}
 
 

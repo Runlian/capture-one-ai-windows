@@ -7,10 +7,21 @@ MODULES = {
     "exposure": ("exposure", "contrast", "brightness", "saturation"),
     "white_balance": ("temperature", "tint"),
     "hdr": ("highlight_recovery", "shadow_recovery", "white_recovery", "black_recovery"),
+    # 16.9.2: clarity/structure/dehaze map to the engine's existing Scalars
+    # (Clarity/ClarityStructure/DehazeAmount, -100..100); experimental until live-verified.
+    "clarity": ("clarity", "structure", "dehaze"),
+    # 16.9.2 Stage 2: ranges from the live GetPropertyRange probe (2026-12-09),
+    # experimental until live smoke-verified. Stray-hair inner/outer excluded:
+    # their GlobalRange is 0-0, they only act inside a stray-hair mask layer.
+    "retouch": ("ai_denoise", "skin_evening", "all_skin_tone_lightness",
+                "face_skin_tone_lightness", "body_skin_evening",
+                "body_skin_tone_lightness", "blemish_removal",
+                "body_skin_evening_texture", "clean_noise",
+                "color_noise_reduction"),
 }
 FIELDS = tuple(field for fields in MODULES.values() for field in fields)
 STRUCTURED_MODULES = {"curves", "levels", "color_mixer", "color_balance", "layers", "masks"}
-COMMANDS = {"context", "read", "adjust", "images", "preview", "operations", "analyze_image"}
+COMMANDS = {"context", "read", "adjust", "images", "preview", "operations", "analyze_image", "ranges"}
 IMAGE_ACTIONS = {"clone", "create_candidate", "prepare_edit", "select", "next", "previous", "prepare_adjustments", "prepare_tool"}
 
 

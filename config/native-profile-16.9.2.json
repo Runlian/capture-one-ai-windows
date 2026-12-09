@@ -1,0 +1,11 @@
+{
+  "qualified_version": "16.9.2.3976",
+  "native_qualified_fields": ["exposure", "contrast", "brightness", "saturation", "temperature", "tint", "highlight_recovery", "shadow_recovery", "white_recovery", "black_recovery", "clarity", "structure", "dehaze", "ai_denoise", "skin_evening", "all_skin_tone_lightness", "face_skin_tone_lightness", "body_skin_evening", "body_skin_tone_lightness", "blemish_removal", "body_skin_evening_texture", "clean_noise", "color_noise_reduction"],
+  "qualified_modules": ["color_balance", "color_mixer", "curves", "layers", "levels", "masks"],
+  "experimental_fields": [],
+  "experimental_modules": [],
+  "qualification_evidence": {
+    "scope": "Windows Capture One 16.9.2.3976; Session candidates; metadata-only signature verification vs 0.4.0a4 NativeEngine.cs (13/13 key types, 36/36 members, 16/16 Static signatures, Invoke arity check, SafeHandle-inherited DangerousGetHandle, ActiveLayer confirmed). clarity/structure/dehaze 于 2026-12-09 真机 clarity 冒烟通过并移到 native_qualified_fields：清晰度 0→10 回读 10 一致，恢复 0 回读 0 一致。Stage 2 10 字段已于 2026-12-09 真机 stage2 冒烟通过并移到 native_qualified_fields：克隆 8ba5ed56-b3eb-4ee9-a16a-090a03f8d05f，10 个现值全读出，AI 降噪 50→60 回读 60 一致，恢复 50 回读 50 一致。杂发内外量因 GlobalRange 是 0-0 未接（只在杂发遮罩图层里起作用，需另做图层流程）；LocalRange 在全局变体上读不到属正常——它只在图层上下文里有意义。",
+    "report": "16.9.2-probe-report-jie-du.md, 16.9.2-probe-report2-jie-du.md, 16.9.2-probe-report3-jie-du.md, 16.9.2-probe-report3b-jie-du.md (local probe docs, not in this repo)"
+  }
+}

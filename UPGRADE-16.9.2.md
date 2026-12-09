@@ -1,0 +1,62 @@
+# 升级到 Capture One 16.9.2.3976（直接升级，不是补丁）
+
+> 基底：`Runlian/capture-one-ai-windows`，0.4.0a4，commit `c11c677`
+> （与 `ggssghatsys-beep/capture-one-ai-windows` 同 commit，代码完全相同）。
+> 本树把 16.9.2 支持直接做进了源码里，解压就能装，不用再打任何补丁。
+
+## 改了什么（共 9 个文件 + 2 个新增）
+
+| 文件 | 改动 |
+|---|---|
+| `config/bridge-compatibility.json` | 新增适配器 `windows-16.9.2.3976-srgb1`，manifest revision 1 → 2；旧的 16.8.6.3784 适配器一个字没动 |
+| `config/native-profile-16.9.2.json`（新增） | 16.9.2 档案：10 个已验证字段、6 个已验证模块；清晰度 / 结构 / 去雾在 `experimental_fields`，冒烟通过后转正 |
+| `c1ai/contracts.py` | `MODULES` 增加 `"clarity"` 模块（清晰度、结构、去雾） |
+| `c1ai/tangent_transport.py` | `PARAMETER_RULES` 增加三项，范围 -100..100，与引擎一致 |
+| `c1ai/windows_backend.py` | `FIELD_INFO` 增加三项（清晰度 / 结构 / 去雾） |
+| `c1ai/macos_backend.py` | `FIELD_RANGES` 增加三项（否则 Mac 的 capabilities 会 KeyError）；三个字段不进 Mac 的已验证列表，Mac 上读到报未实现，不误报 |
+| `scripts/configure.py` | 安装时写本地配置改读 `config/native-profile-16.9.2.json`（原来读的是 16.8.6 的档案） |
+| `scripts/package_release.py` | 打包清单里的 Windows 版本改成 16.9.2.3976（macOS 仍是 16.8.6.25，不动） |
+| `README.md` | 加了一行 16.9.2 支持说明 |
+| `smoke.py`（新增，根目录） | 冒烟测试脚本：context / read / preview / clone / expose / restore / curves / levels / mixer / mask / clarity / stale，写完恢复原值 |
+
+## 没改什么
+
+- **C# 引擎一行没动。** 清晰度三字段引擎本来就有（`Clarity` / `ClarityStructure` / `DehazeAmount`），只接通 Python 侧就够了。
+- **16.8.6 适配器保留。** 旧配置还能用；本树的安装程序默认配 16.9.2。
+- **项目版本号还是 0.4.0a4。** 没发明新版本号；这是一次社区升级，不是上游发版。
+- **第二阶段探针已装进本树。** `ranges` 命令（C# + Python）只读不写，一次读出 12 个 16.9 新修图滑杆的真实范围。装好后在 C1Test 里选中一张照片跑 `.\.venv\Scripts\python.exe smoke.py ranges`，把输出和 `ranges.json` 发回来，范围一到就按清晰度那套把 12 个字段接进桥里。
+- **第二阶段 10 个字段已接进本树，2026-12-09 真机冒烟通过，已转正。** 2026-12-09 真机 `ranges` 探针返回的 GlobalRange：AI 降噪 0–100、肤色均匀 0–100、肤色亮度（全部/面部）-100–100、身体肤色均匀 0–100、身体肤色亮度 -100–100、瑕疵去除 0–100、身体肤色纹理 -100–100、纯净降噪 0–100、彩色降噪 0–100。接法和清晰度一样：引擎 Scalars 加 10 行、模块 `retouch`、PARAMETER_RULES / FIELD_INFO / Mac 隔离、profile 的 experimental_fields。`smoke.py stage2` 读 10 个现值、写 AI 降噪验证后恢复。真机验证：克隆 8ba5ed56-b3eb-4ee9-a16a-090a03f8d05f，10 个现值全读出，AI 降噪 50→60 回读 60 一致，恢复 50 回读 50 一致——10 个字段已从 experimental_fields 移到 native_qualified_fields。杂发内外量没接：GlobalRange 是 0–0，只在杂发遮罩图层里起作用，需另做图层流程。LocalRange 全读不到属正常——它只在图层上下文里有意义，不影响全局映射。
+- **清晰度三项已转正。** 2026-12-09 真机 `smoke.py clarity`：清晰度 0→10 回读 10 一致，恢复 0 回读 0 一致——clarity/structure/dehaze 已从 experimental_fields 移到 native_qualified_fields，树里 23 个字段全部转正。
+
+## 怎么装（全新目录，别覆盖旧的）
+
+1. 把本树解压到一个**新目录**，例如 `D:\capture-one-ai-windows-16.9.2`。旧的 `D:\capture-one-ai-windows` 留着当退路。
+2. 在新目录的 PowerShell 7 里跑 `.\Install.ps1`（建 `.venv`、装依赖、写本地配置）。
+3. 用启动器开 C1，**必须加 `-NoBridgeUpdate`**（桥代码自己的更新源还是旧仓库名，不加它会去网上拉官方包把升级顶掉）。
+
+## 怎么验（复制的测试 Session 上跑，别用正式照片）
+
+```powershell
+.\.venv\Scripts\python.exe smoke.py context    # 第 1 项：editing_ready 应为 true
+.\.venv\Scripts\python.exe smoke.py read
+.\.venv\Scripts\python.exe smoke.py preview
+.\.venv\Scripts\python.exe smoke.py clone
+.\.venv\Scripts\python.exe smoke.py expose 0.2
+.\.venv\Scripts\python.exe smoke.py restore
+.\.venv\Scripts\python.exe smoke.py curves
+.\.venv\Scripts\python.exe smoke.py levels
+.\.venv\Scripts\python.exe smoke.py mixer
+.\.venv\Scripts\python.exe smoke.py mask subject
+.\.venv\Scripts\python.exe smoke.py mask background
+.\.venv\Scripts\python.exe smoke.py clarity    # 清晰度 +10 写、回读、恢复
+```
+
+第 8 项 `smoke.py stale` 要在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝；切回原 Session、重新 read 后写应恢复。
+
+## 升级依据（探针结果）
+
+16.9.2 的签名探针（v1–v3b，只读）结论：13/13 关键类型、36/36 引擎成员、16/16 静态调用签名都对得上，没有发现阻断项。`DangerousGetHandle` 走 `SafeHandle` 继承，`ActiveLayer` 已确认，`ProcessingJobTypes` 是嵌套类型探针盲区——后来真实预览跑通，已不是问题。探针报告在原补丁包里，不随本树分发。
+
+## 退路
+
+新目录出问题：关 C1，回旧目录 `D:\capture-one-ai-windows` 跑启动器（同样加 `-NoBridgeUpdate`），本地配置会指回旧树。

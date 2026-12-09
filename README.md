@@ -16,6 +16,8 @@ Windows 和 Mac 的原生预览与波形取样均已在指定宿主版本上验�
 
 **0.3.0a3 预览版，实测 Capture One 16.8.6.3784 / Windows / Session。** 本机 C1 副本读写、预览和蒙版分析已实测；**新 API 客户端的真实云端模型联调尚未完成**，不能据此保证所有模型或第三方兼容服务可用。使用 C1 内部托管对象和原生处理内核，不是官方公开稳定 SDK。其他 C1 版本、Catalog 和多照片批量任务尚未完成兼容验证；启动器拒绝未验证版本。
 
+**本树已升级：Capture One 16.9.2.3976 / Windows / Session（社区升级，基于 0.4.0a4，见 UPGRADE-16.9.2.md）。** 清晰度 / 结构 / 去雾为实验字段，冒烟通过后转正；16.9 新修图工具（AI 降噪、肤色、杂发等）待范围探针。
+
 **Windows 自动匹配桥与 Session 自动绑定：本机安装、编译和离线检查已完成，待运行切换与实机验证。** 新入口发现本机 C1，按兼容清单准备完整版本包，统一 MCP/CLI/AI/波形图所用版本；默认跟随当前原生 Session 的路径和 UUID。保留最新 sRGB 取图修复。检查范围和运行切换条件见 [便携桥说明](docs/PORTABLE_BRIDGE.md)。
 
 Native Capture One editing for Windows with an optional direct API chat window, MCP and a JSON CLI. Enter a Responses API key, discover models and reasoning efforts from your provider, and edit protected variants using the existing native bridge. Includes scopes, mask-aware analysis and ROI statistics. Cloud model integration is pending live validation. Unofficial, version-specific, MIT-licensed.

@@ -110,7 +110,8 @@ public static class C1NativeEngine
         ["exposure"]=("Exposure",-5,5),["contrast"]=("Contrast",-50,50),["brightness"]=("Brightness",-50,50),["saturation"]=("Saturation",-100,100),
         ["temperature"]=("WhiteBalanceTemperature",800,14000),["tint"]=("WhiteBalanceTint",-50,50),
         ["highlight_recovery"]=("HighlightRecovery",-100,100),["shadow_recovery"]=("ShadowRecovery",-100,100),["white_recovery"]=("WhiteRecovery",-100,100),["black_recovery"]=("BlackRecovery",-100,100),
-        ["layer_opacity"]=("LayerOpacity",0,100),["clarity"]=("Clarity",-100,100),["structure"]=("ClarityStructure",-100,100),["dehaze"]=("DehazeAmount",-100,100)
+        ["layer_opacity"]=("LayerOpacity",0,100),["clarity"]=("Clarity",-100,100),["structure"]=("ClarityStructure",-100,100),["dehaze"]=("DehazeAmount",-100,100),
+        ["ai_denoise"]=("AIDenoiseAmount",0,100),["skin_evening"]=("SkinEveningAmount",0,100),["all_skin_tone_lightness"]=("AllSkinToneLightness",-100,100),["face_skin_tone_lightness"]=("FaceSkinToneLightness",-100,100),["body_skin_evening"]=("BodySkinEveningAmount",0,100),["body_skin_tone_lightness"]=("BodySkinToneLightness",-100,100),["blemish_removal"]=("BlemishRemovalAmount",0,100),["body_skin_evening_texture"]=("BodySkinEveningTexture",-100,100),["clean_noise"]=("CleanNoiseAmount",0,100),["color_noise_reduction"]=("ColorNoiseReductionAmount",0,100)
     };
     static readonly Dictionary<string,string> Wheels=new(){["wheel_master"]="ColorBalance",["wheel_shadows"]="ColorBalanceShadow",["wheel_midtones"]="ColorBalanceMidtone",["wheel_highlights"]="ColorBalanceHighlight"};
     static readonly Dictionary<string,string> Curves=new(){["curve_rgb"]="GradationCurve",["curve_red"]="GradationCurveRed",["curve_green"]="GradationCurveGreen",["curve_blue"]="GradationCurveBlue",["curve_luma"]="GradationCurveY"};
@@ -415,6 +416,32 @@ public static class C1NativeEngine
     }
     static object EnumValue(string type,string value)=>Enum.Parse(NativeType(type),value);
     static object Fields(object value)=>value.GetType().GetFields(BindingFlags.Public|BindingFlags.Instance).ToDictionary(f=>f.Name,f=>f.GetValue(value));
+    static Dictionary<string,object?> RangeMembers(object range)
+    {
+        var result=new Dictionary<string,object?>();
+        var type=range.GetType();
+        foreach(var p in type.GetProperties(BindingFlags.Public|BindingFlags.Instance))
+        {
+            if(p.GetIndexParameters().Length>0)continue;
+            object? value=null;
+            try{value=p.GetValue(range);}catch(Exception e){value="unreadable: "+e.GetType().Name;}
+            result[p.Name]=RangeScalar(value);
+        }
+        foreach(var f in type.GetFields(BindingFlags.Public|BindingFlags.Instance))
+        {
+            object? value=null;
+            try{value=f.GetValue(range);}catch(Exception e){value="unreadable: "+e.GetType().Name;}
+            result[f.Name]=RangeScalar(value);
+        }
+        return result;
+    }
+    static object? RangeScalar(object? value)
+    {
+        if(value==null)return null;
+        if(value is string||value is bool||value is sbyte||value is byte||value is short||value is ushort||value is int||value is uint||value is long||value is ulong||value is float||value is double||value is decimal)return value;
+        if(value is Enum)return value.ToString();
+        return value.ToString();
+    }
     static object? MaskParameters(string method,object handle)
     {
         var api=NativeType("ImgCore.ImgCoreDll").GetMethods(BindingFlags.Public|BindingFlags.Static).Single(m=>m.Name==method);
@@ -640,7 +667,7 @@ public static class C1NativeEngine
         try
         {
             using var input=JsonDocument.Parse(json);var request=input.RootElement;string command=request.GetProperty("command").GetString()??"";
-            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
+            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
             var models=Models();var document=Document(models,false);
             if(command=="session")
             {
@@ -884,6 +911,21 @@ public static class C1NativeEngine
                 dispatched=true;SelectOnly(document!,chosen);
                 data=new {target=Target(chosen,document),selected_uuid=Member(Member(Selection(document),"PrimaryVariant"),"UUID")?.ToString()};
             }
+            else if(command=="ranges")
+            {
+                RequireTarget(request,variant!,document!,false);
+                var names=request.GetProperty("properties").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+                if(names.Length==0||names.Length>64)throw new InvalidOperationException("ranges requires 1..64 property names");
+                data=new {target=Target(variant,document),ranges=names.ToDictionary(name=>name,name=>{
+                    try
+                    {
+                        object? range=Invoke(variant!,"GetPropertyRange",name);
+                        if(range==null)return (object)new {available=false,error="GetPropertyRange returned null"};
+                        return (object)new {available=true,type=Name(range),members=RangeMembers(range)};
+                    }
+                    catch(Exception e){return (object)new {available=false,error=(e.InnerException??e).Message};}
+                })};
+            }
             else
             {
                 RequireTarget(request,variant!,document!,command=="write");
@@ -904,7 +946,7 @@ public static class C1NativeEngine
                 }
                 data=new {target=Target(variant,document),layer_uuid=LayerId(variant),values,selected_count=Convert.ToInt32(Member(Member(Selection(document),"SelectedVariants"),"Count"))};
             }
-            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context",data});
+            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges",data});
         }
         catch(Exception e){return JsonSerializer.Serialize(new {status=dispatched?"outcome_unknown":"refused",error=new {code="INTERNAL_MODEL_ERROR",message=(e.InnerException??e).ToString()},dispatched,replay_allowed=false});}
     }

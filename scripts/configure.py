@@ -27,7 +27,9 @@ def main():
         if args.session is not None or args.pinned:
             parser.error('Pass an existing .cosessiondb file; Catalog is not qualified')
         session = None
-    profile = json.loads((project / 'config/native-profile.json').read_text('utf-8'))
+    # This tree is the 16.9.2 upgrade: install configures the 16.9.2 profile.
+    # The 16.8.6 adapter/profile stay in the matrix for the old setup.
+    profile = json.loads((project / 'config/native-profile-16.9.2.json').read_text('utf-8'))
     desired = {**old, **profile, 'session_path': str(session.resolve()) if session else None,
                'session_binding': 'pinned' if args.pinned else 'auto'}
     # Do not rewrite an existing equivalent native configuration just to change its evidence label.

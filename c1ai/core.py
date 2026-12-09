@@ -93,6 +93,20 @@ class Core:
                         if capability is not None:
                             result["module_capability"] = capability
                     return result
+                if command == "ranges":
+                    properties = request.get("properties")
+                    if (not isinstance(properties, list) or not properties or len(properties) > 64
+                            or any(not isinstance(p, str) or not p for p in properties)
+                            or len(set(properties)) != len(properties)):
+                        raise Refused("invalid_properties", "ranges requires 1..64 unique property names")
+                    probe = getattr(self.backend, "property_ranges", None)
+                    if not callable(probe):
+                        raise Refused("unsupported", "This backend has no native property-range probe")
+                    observation = self._observe([])
+                    self._target(request.get("target"), observation["target"])
+                    result = probe(properties, observation)
+                    return dict(result, status="ok", target=observation["target"],
+                                observation_token=observation["observation_token"])
                 if command == "operations":
                     return self._public_result(self._operations(request))
                 if command == "images" and request.get("action") == "list":

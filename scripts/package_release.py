@@ -75,8 +75,8 @@ def main():
     # developer's host-specific cached DLLs.
     binaries = []
     compatibility = json.loads((ROOT / 'config/bridge-compatibility.json').read_text('utf-8'))
-    manifest = {'version': version, 'capture_one_version': '16.8.6.3784',
-                'platforms': {'windows': {'capture_one_version': '16.8.6.3784'},
+    manifest = {'version': version, 'capture_one_version': '16.9.2.3976',
+                'platforms': {'windows': {'capture_one_version': '16.9.2.3976'},
                               'macos': {'capture_one_version': '16.8.6.25', 'architecture': 'arm64', 'status': 'experimental'}},
                 'macos_native_bridge': 'Build locally; no vendor or local native binary included',
                 'compiled_bridge_included': len(binaries) == 2,

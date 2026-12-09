@@ -18,12 +18,21 @@ import xml.etree.ElementTree as ET
 from .contracts import FIELDS, MODULES, STRUCTURED_MODULES, Refused, digest, validate_structured_patch
 
 APP_PATH = Path("/Applications/Capture One.app")
-SUPPORTED_FIELDS = FIELDS
-VERIFIED_FIELDS = frozenset(FIELDS)
+# 16.9.2 clarity/Stage 2 retouch fields are Windows-only until Mac-verified:
+# Mac gets ranges (so capabilities_for does not KeyError) but never reports
+# them as supported.
+_MAC_UNVERIFIED_FIELDS = {"clarity", "structure", "dehaze",
+                          "ai_denoise", "skin_evening", "all_skin_tone_lightness",
+                          "face_skin_tone_lightness", "body_skin_evening",
+                          "body_skin_tone_lightness", "blemish_removal",
+                          "body_skin_evening_texture", "clean_noise",
+                          "color_noise_reduction"}
+SUPPORTED_FIELDS = tuple(f for f in FIELDS if f not in _MAC_UNVERIFIED_FIELDS)
+VERIFIED_FIELDS = frozenset(SUPPORTED_FIELDS)
 SUPPORTED_VERSION = "16.8.6.25"
 IMPLEMENTED_MODULES = frozenset({"curves", "levels", "color_mixer", "color_balance"})
 VERIFIED_MODULES = IMPLEMENTED_MODULES
-LOCAL_VERIFIED_FIELDS = frozenset(FIELDS)
+LOCAL_VERIFIED_FIELDS = frozenset(SUPPORTED_FIELDS)
 LOCAL_VERIFIED_MODULES = IMPLEMENTED_MODULES
 LOCAL_VERIFIED_RESET_ACTIONS = frozenset({"exposure", "hdr", "curves", "levels", "color_balance", "color_mixer"})
 LOCAL_VERIFIED_PASTE_ACTIONS = frozenset({"exposure", "hdr", "white_balance", "curves", "levels", "color_balance", "color_mixer"})
@@ -32,6 +41,17 @@ FIELD_PROPERTIES["highlight_recovery"] = "highlight adjustment"
 FIELD_RANGES = {"exposure": (-4, 4, 0.00001), "contrast": (-50, 50, 0.0001),
                 "brightness": (-50, 50, 0.0001), "saturation": (-100, 100, 0.0001),
                 "temperature": (800, 14000, 0.1), "tint": (-50, 50, 0.0001),
+                "clarity": (-100, 100, 0.0001), "structure": (-100, 100, 0.0001),
+                "dehaze": (-100, 100, 0.0001),
+                "ai_denoise": (0, 100, 0.0001), "skin_evening": (0, 100, 0.0001),
+                "all_skin_tone_lightness": (-100, 100, 0.0001),
+                "face_skin_tone_lightness": (-100, 100, 0.0001),
+                "body_skin_evening": (0, 100, 0.0001),
+                "body_skin_tone_lightness": (-100, 100, 0.0001),
+                "blemish_removal": (0, 100, 0.0001),
+                "body_skin_evening_texture": (-100, 100, 0.0001),
+                "clean_noise": (0, 100, 0.0001),
+                "color_noise_reduction": (0, 100, 0.0001),
                 **{f: (-100, 100, 0.0001) for f in FIELDS if f.endswith("_recovery")}}
 
 
