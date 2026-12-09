@@ -705,8 +705,8 @@ def cmd_measure_face():
 # 按脸肤色均匀 80 看不见（界面也不显示，eeb6d6ac 和 23b96ea2 没有区别）。
 # 所以驱动只写全局量，不再按脸写；肤色纹理暂无全局量，写不上。
 BATCH_GLOBAL_ALWAYS = {"ai_denoise": 50}  # 全局总写：AI 降噪
-BATCH_GLOBAL_RETUCH = {"skin_evening": 80, "blemish_removal": 30,  # 全局精修：肤色均匀/祛痘/内外毛
-                       "stray_hair_inner": 30, "stray_hair_outer": 80}
+BATCH_GLOBAL_RETUCH = {"skin_evening": 80, "blemish_removal": 80,  # 全局精修：肤色均匀/祛痘/内外毛
+                       "stray_hair_inner": 80, "stray_hair_outer": 80}
 # 肤色均匀 80 是用户 2026-12-09 实测“80 以上比较顺”后定的（官方自然妆配方是 40，
 # 官方精修配方是 80）；祛痘/杂发 30 仍是起点，干净人像上看不见，得在有瑕疵的照片上试。
 # BATCH_FACE（按脸写）已废弃：faces write 能改层对象、回读一致，但 C1 界面和渲染都不认。
