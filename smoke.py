@@ -523,6 +523,9 @@ def cmd_faces_commit(rest):
           f"{'一致' if after is not None and math.isclose(after, value, abs_tol=0.001) else '不一致！'}")
     for s in w.get("steps", []):
         print(f"  步骤 {s.get('step')}：{'成功' if s.get('ok') else '失败 — ' + str(s.get('error'))}")
+    new_row = w["readback"].get("row_id")
+    if new_row and str(new_row) != str(row_id):
+        print(f"  注意：写完 RowID 变了：{row_id} -> {new_row}（任意修改都会重排 RowID，认脸要按脸的字符串，不是 RowID）")
     print("注意：这次不恢复。请在 C1 里看这张脸的面板值和画面，再判断这个机制有没有进渲染。")
 
 

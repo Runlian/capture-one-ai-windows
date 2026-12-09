@@ -221,3 +221,15 @@
 - 用户调整后读到脸层（row_id=52），sig 从实例的实际类型 `CoreRetouchingLayer` 上查：
   - BeginGroupedAction(string)、EndGroupedAction()、UpdateOwningVariantInformation(variant, undoManager) 都在 `CoreRetouchingLayer` 上，和无层版一致。
   - `SetValue<T>(String, T)` 在 `CoreRetouchingLayer` 和基类 `UndoPropertySet` 上各有一个——派生类重写/隐藏了基类方法。方法查找改成从实际类型往基类逐层找，取最底层那一个；否则 setvalue 会报“找到两个”而失败。
+
+## RowID 刚进 C1 时是空的（2026-12-09）
+
+- 用户刚进 C1 时跑 sig：层数 1 个，但 RowID 读出来是空（显示“当前没有脸层，从类型上查”）——不是没层，是层的编号还没读出来。界面里调整一下之后，RowID 读出 52。
+- 可能的原因：层刚进来时还没落盘/还没被选中，RowID 是空的；界面里点一下脸（或切一下照片再回来）就有了。具体调整动作待用户确认。
+- smoke.py 取层时已经会跳过没有 row_id 的层（之前加的保护），所以机制测试要先确认 `faces layers` 里有带 row_id 的层再跑。
+
+## RowID 是改出来的：任意修改后出现/变化（2026-12-09）
+
+- 用户确认：刚进 C1 时 RowID 是空的；**任意修改一下**，RowID 就出来了（52），再改又变（58）。
+- 结论：RowID 不是脸的固定编号，是每次修改重排的——之前同张脸出现 4/6/8、10/19 就是这么来的。认脸只能按脸的字符串（face_string），不能按 RowID。
+- 影响：commit 写是在同一次调用里按 RowID 找到层对象再写，对象引用本身不受 RowID 变化影响；但写完 RowID 可能已经变了，所以 `faces commit` 现在会打印“写完 RowID 变了：旧 -> 新”，跑完再查层要按脸的字符串对。
