@@ -702,10 +702,12 @@ def cmd_measure_face():
 # 曝光/白平衡不动，只修下面这些量。AI 降噪只有全局量；肤色纹理只有按脸量，
 # 没有变体全局量，所以无脸层回退时纹理写不上。
 BATCH_GLOBAL_ALWAYS = {"ai_denoise": 50}  # 全局总写：AI 降噪
-BATCH_FACE = {"skin_evening": 40, "skin_evening_texture": 50,  # 按脸：肤色均匀/纹理、祛痘、内外毛
+BATCH_FACE = {"skin_evening": 80, "skin_evening_texture": 50,  # 按脸：肤色均匀/纹理、祛痘、内外毛
               "blemish_removal": 30, "stray_hair_inner": 30, "stray_hair_outer": 30}
-BATCH_GLOBAL_FALLBACK = {"skin_evening": 40, "blemish_removal": 30,  # 无脸层时回退全局（不含纹理）
+BATCH_GLOBAL_FALLBACK = {"skin_evening": 80, "blemish_removal": 30,  # 无脸层时回退全局（不含纹理）
                          "stray_hair_inner": 30, "stray_hair_outer": 30}
+# 肤色均匀 80 是用户 2026-12-09 实测“80 以上比较顺”后定的（官方自然妆配方是 40，
+# 官方精修配方是 80）；祛痘/杂发 30 仍是起点，干净人像上看不见，得在有瑕疵的照片上试。
 
 
 def call_soft(cmd, req=None):
