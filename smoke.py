@@ -19,7 +19,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
   .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear|write  # 杂发探针：查保护遮罩与内外量量程；set 指定保护遮罩；write 内毛写测试
   .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试
-  .\\.venv\\Scripts\\python.exe smoke.py measure         # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写
+  .\\.venv\\Scripts\\python.exe smoke.py measure [face]    # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写；face 只测脸部区域
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py context
 
@@ -458,12 +458,13 @@ def _srgb_to_linear(c):
     return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
 
 
-def compute_measure_targets(stats, cur_exp):
+def compute_measure_targets(stats, cur_exp, face_mode=False):
     """纯函数：从 analyze_image 的统计量算曝光/白平衡目标。stats 是
     analysis['region']['statistics']，各量是 0..100 的百分比。
     曝光：线性亮度中位 → 目标 18% 灰，EV = log2(目标/现值)，限幅 ±1.5EV，
     再限在曝光字段范围 ±4 内；另给均值版偏移作对照。高光已裁切 ≥5% 时不提亮，
-    过半像素接近黑时不压暗。白平衡只给方向（K/色相的数值映射未标定）。"""
+    过半像素接近黑时不压暗。白平衡只给方向（K/色相的数值映射未标定）；
+    face_mode 时不给方向——肤色本身偏暖，灰世界不适用，只记录通道均值。"""
     import math
     lin = stats["linear_luminance"]
     pct = lin["percentiles_percent"]
@@ -489,6 +490,14 @@ def compute_measure_targets(stats, cur_exp):
     b = _srgb_to_linear(stats["blue"]["mean_percent"] / 100.0)
     br = b / r if r > 0 else None
     gm = g / ((r + b) / 2) if (r + b) > 0 else None
+    if face_mode:
+        warm_cool = None
+        green_magenta = None
+        wb_note = "脸部区域不做灰世界判断（肤色本身偏暖），只记录通道均值"
+    else:
+        warm_cool = "偏暖，建议降温" if br is not None and br < 0.9 else ("偏冷，建议升温" if br is not None and br > 1.1 else "中性")
+        green_magenta = "偏绿，建议加品红" if gm is not None and gm > 1.05 else ("偏品红，建议减品红" if gm is not None and gm < 0.95 else "中性")
+        wb_note = None
     return {
         "linear_luminance_median_percent": pct["P50"],
         "linear_luminance_mean_percent": lin["mean_percent"],
@@ -503,9 +512,10 @@ def compute_measure_targets(stats, cur_exp):
         "exposure_guard": guard,
         "channel_means_percent": {k: stats[k]["mean_percent"] for k in ("red", "green", "blue")},
         "blue_red_ratio": None if br is None else round(br, 3),
-        "warm_cool": "偏暖，建议降温" if br is not None and br < 0.9 else ("偏冷，建议升温" if br is not None and br > 1.1 else "中性"),
+        "warm_cool": warm_cool,
         "green_magenta_ratio": None if gm is None else round(gm, 3),
-        "green_magenta": "偏绿，建议加品红" if gm is not None and gm > 1.05 else ("偏品红，建议减品红" if gm is not None and gm < 0.95 else "中性"),
+        "green_magenta": green_magenta,
+        "wb_note": wb_note,
     }
 
 
@@ -552,6 +562,110 @@ def cmd_measure():
           f"{out['green_magenta']}（绿/品红 {out['green_magenta_ratio']}）——只给方向，K/色相数值未标定")
 
 
+def _face_box_from_members(members):
+    """从 faces detect 的一成员 dump 里取人脸框，返回 (left, top, right, bottom)，归一化 0..1。
+    IC_DetectedFace 是左上角 + 宽高（数字）；McFace 的 BoundingBox 是中心 + 宽高
+    （字符串 "(X:...; Y:...; Width:...; Height:...)" 或同字段 dict）。取不到返回 None。"""
+    import re
+    if not isinstance(members, dict):
+        return None
+    if all(k in members for k in ("faceTopLeftX", "faceTopLeftY", "faceWidth", "faceHeight")):
+        try:
+            l = float(members["faceTopLeftX"]); t = float(members["faceTopLeftY"])
+            w = float(members["faceWidth"]); h = float(members["faceHeight"])
+        except (TypeError, ValueError):
+            return None
+        return (l, t, l + w, t + h)
+    box = members.get("BoundingBox")
+    cx = cy = w = h = None
+    if isinstance(box, dict):
+        try:
+            cx = float(box["X"]); cy = float(box["Y"]); w = float(box["Width"]); h = float(box["Height"])
+        except (KeyError, TypeError, ValueError):
+            return None
+    elif isinstance(box, str):
+        m = re.search(r"X\s*:\s*([0-9.]+)\s*;\s*Y\s*:\s*([0-9.]+)\s*;\s*Width\s*:\s*([0-9.]+)\s*;\s*Height\s*:\s*([0-9.]+)", box)
+        if not m:
+            return None
+        cx, cy, w, h = (float(v) for v in m.groups())
+    else:
+        return None
+    return (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+
+
+def _largest_face_box(detect_result):
+    """从 faces detect 响应里取面积最大的脸框（各检出入口会重复报同一张脸，取最大即可）。
+    坐标钳到 [0, 1]。返回 (left, top, right, bottom) 或 None。"""
+    best = None
+    best_area = 0.0
+    for att in detect_result.get("attempts", []):
+        if not att.get("available"):
+            continue
+        for f in att.get("faces", []):
+            box = _face_box_from_members(f.get("members", {}))
+            if not box:
+                continue
+            l, t, r, b = (max(0.0, min(1.0, v)) for v in box)
+            area = max(0.0, r - l) * max(0.0, b - t)
+            if area > best_area:
+                best_area = area
+                best = (l, t, r, b)
+    return best
+
+
+def cmd_measure_face():
+    """测算探针 v2（只读，不写任何值）：先 faces detect 取最大脸的框，
+    再 analyze_image 只分析脸部区域，按脸的线性亮度中位算曝光目标。
+    整图测算的问题：人物正常、背景过曝时，整图中位量的是背景，会把人物压暗。
+    白平衡在脸部区域只记录通道均值，不给方向（肤色本身偏暖，灰世界不适用）。"""
+    obs_exp = fresh_read("exposure")
+    token, target = token_target(obs_exp)
+    cur_exp = obs_exp["values"]["exposure"]
+    obs_wb = fresh_read("white_balance", target)
+    token, target = token_target(obs_wb)
+    cur_temp = obs_wb["values"]["temperature"]
+    cur_tint = obs_wb["values"]["tint"]
+    print(f"现值：曝光 {cur_exp}，色温 {cur_temp}K，色调 {cur_tint}")
+    d = call("faces", {"action": "detect"}, "faces-detect.json")
+    if d.get("status") != "ok":
+        print("faces detect 被拒绝：", json.dumps(d, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    roi = _largest_face_box(d)
+    if not roi:
+        print("没检出人脸，脸部测算做不了：先在 C1 里选一张有人脸的照片。")
+        sys.exit(1)
+    print(f"脸部区域 ROI（归一化）：left={roi[0]:.3f} top={roi[1]:.3f} right={roi[2]:.3f} bottom={roi[3]:.3f}")
+    req = {"action": "refresh", "precision": "exact", "source": "native",
+           "analysis_scope": "image", "roi": list(roi), "target": target}
+    r = call("analyze_image", req, "measure-face.json")
+    if r.get("status") not in ("ok", "ready"):
+        print("analyze_image 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    stats = (r.get("analysis", {}).get("region", {}) or {}).get("statistics")
+    if not stats:
+        print("analyze_image 没有返回统计量：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    out = compute_measure_targets(stats, cur_exp, face_mode=True)
+    out.update({"current_exposure": cur_exp, "current_temperature": cur_temp,
+                "current_tint": cur_tint, "variant": target["variant"]["id"],
+                "roi": list(roi)})
+    (ROOT / "measure-face-targets.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"脸部线性亮度：中位 {out['linear_luminance_median_percent']:.1f}%，"
+          f"均值 {out['linear_luminance_mean_percent']:.1f}%，"
+          f"P5/P95 {out['linear_luminance_p5_p95_percent'][0]:.1f}/{out['linear_luminance_p5_p95_percent'][1]:.1f}%")
+    print(f"接近黑/白：{out['near_black_percent']:.1f}% / {out['near_white_percent']:.1f}%")
+    if out["exposure_target"] is None:
+        print("曝光：脸部太暗，算不出偏移")
+    else:
+        print(f"曝光：中位算 {out['exposure_shift_ev_median']}EV，均值算 {out['exposure_shift_ev_mean']}EV，"
+              f"采用 {out['exposure_shift_ev_applied']}EV → 目标曝光 {out['exposure_target']}"
+              + (f"（{out['exposure_guard']}）" if out["exposure_guard"] else ""))
+    print(f"脸部通道均值 R/G/B：{out['channel_means_percent']['red']:.1f} / "
+          f"{out['channel_means_percent']['green']:.1f} / {out['channel_means_percent']['blue']:.1f}"
+          f"（蓝/红 {out['blue_red_ratio']}，绿/品红 {out['green_magenta_ratio']}，只记录不判断）")
+
+
 def cmd_stale():
     """第 8 项：用 read.json 里保存的旧 Session target/token 试写一次。
     预期被拒绝（target_changed / session_changed）。先在 C1 里切到另一个
@@ -590,7 +704,7 @@ COMMANDS = {
     "stage2": lambda a: cmd_stage2(),
     "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
     "faces": lambda a: cmd_faces(a[0] if a else "detect"),
-    "measure": lambda a: cmd_measure(),
+    "measure": lambda a: cmd_measure_face() if a and a[0] == "face" else cmd_measure(),
     "stale": lambda a: cmd_stale(),
 }
 
