@@ -1,7 +1,7 @@
 ﻿<#
 Capture One 测试面板
 用法：在仓库根目录双击“启动测试面板.bat”，或在 PowerShell 里跑.\test-panel.ps1。
-点按钮就跑一条 smoke.py 命令，结果显示在下面的输出框里。
+点按钮就跑一条 smoke.py 命令（或启动 Capture One），结果显示在下面的输出框里。
 需要：Windows + PowerShell 7（或 5.1）+ Python（优先仓库.venv，没有就用系统 python/py）。
 注意：按脸提交的每个机制都要用一个新克隆——先点，再点机制按钮。
 #>
@@ -245,6 +245,20 @@ $lblStatus.Text = '已复制输出到剪贴板'
 } catch {
 [System.Windows.Forms.MessageBox]::Show("复制失败：$($_.Exception.Message)", '测试面板', 'OK', 'Warning') | Out-Null
 }
+} | Out-Null
+Add-PanelButton $grpTools '启动 Capture One' 592 26 150 {
+$startScript = Join-Path $script:RepoDir 'Start-CaptureOne.ps1'
+if (-not (Test-Path $startScript)) {
+Invoke-PanelText '启动 Capture One' 'Start-CaptureOne.ps1' "找不到 Start-CaptureOne.ps1：$startScript`r`n"
+return
+}
+$pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+if (-not $pwshCmd) {
+Invoke-PanelText '启动 Capture One' 'Start-CaptureOne.ps1' "找不到 pwsh（启动脚本要求 PowerShell 7.6+）。`r`n"
+return
+}
+Start-Process -FilePath $pwshCmd.Source -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $startScript -WindowStyle Normal | Out-Null
+Invoke-PanelText '启动 Capture One' 'pwsh Start-CaptureOne.ps1（独立窗口）' "已在独立窗口里启动 Capture One，等它打开、桥接好，再跑别的命令。`r`n如果 C1 已经在跑，它会直接告诉你不用重复启动。`r`n"
 } | Out-Null
 
 $txtOutput.AppendText("测试面板已就绪。先点确认当前选中的照片，再跑别的命令。`r`n")
