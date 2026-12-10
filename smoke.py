@@ -465,7 +465,9 @@ def cmd_faces_commit(rest):
     故意不恢复——用户要在 C1 界面里看面板值、看画面，才能判断这个机制
     有没有进渲染。只在登记过的候选变体上写（引擎 RequireTarget 会拦原图）。
     用法：smoke.py faces commit sig
-          smoke.py faces commit <plain|setvalue|grouped|notify|both> <字段> <值>"""
+          smoke.py faces commit <plain|setvalue|grouped|notify|both> <字段> <值> [row_id]
+    row_id 留空写第一张脸；填第二张脸的 row_id 可单独测第二张脸
+    （C1 里选第二张脸改的却是第一张脸，桥接能不能直接写第二张脸的层要单独测）。"""
     import math
     if not rest or rest[0] == "sig":
         r = call("faces", {"action": "commit", "mechanism": "sig"}, "faces-commit-sig.json")
@@ -482,10 +484,11 @@ def cmd_faces_commit(rest):
             if not m.get("overloads"):
                 print("    （没有这个方法）")
         return
-    if len(rest) != 3 or rest[0] not in FACE_COMMIT_MECHANISMS:
-        print("faces commit 用法：smoke.py faces commit sig | <plain|setvalue|grouped|notify|both> <字段> <值>")
+    if len(rest) not in (3, 4) or rest[0] not in FACE_COMMIT_MECHANISMS:
+        print("faces commit 用法：smoke.py faces commit sig | <plain|setvalue|grouped|notify|both> <字段> <值> [row_id]")
         sys.exit(1)
-    mechanism, field, raw = rest
+    mechanism, field, raw = rest[0], rest[1], rest[2]
+    want_row = rest[3] if len(rest) == 4 else None
     if field not in FACE_COMMIT_FIELDS:
         print(f"字段不对：{field}，可用：{', '.join(FACE_COMMIT_FIELDS)}")
         sys.exit(1)
@@ -507,7 +510,14 @@ def cmd_faces_commit(rest):
         print("修图层都在，但没有可用的 row_id，提交探针做不了：",
               json.dumps(r.get("layers"), ensure_ascii=False)[:800])
         sys.exit(1)
-    layer = usable[0]
+    if want_row is not None:
+        picked = [l for l in usable if str(l.get("row_id")) == str(want_row)]
+        if not picked:
+            print(f"找不到 row_id={want_row} 的可用脸层，可用的：{[l.get('row_id') for l in usable]}")
+            sys.exit(1)
+        layer = picked[0]
+    else:
+        layer = usable[0]
     row_id = layer["row_id"]
     before = layer["values"][field]
     print(f"当前照片变体：{r.get('target', {}).get('variant_uuid')}，"

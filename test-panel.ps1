@@ -158,6 +158,16 @@ $txtCommitValue.Text = '80'
 $grpCommit.Controls.Add($txtCommitValue)
 $script:CommitFieldBox = $cmbCommitField
 $script:CommitValueBox = $txtCommitValue
+$lblCommitRowId = New-Object System.Windows.Forms.Label
+$lblCommitRowId.Location = New-Object System.Drawing.Point(340, 50)
+$lblCommitRowId.Size = New-Object System.Drawing.Size(140, 18)
+$lblCommitRowId.Text = 'row_id（留空=第一张脸）'
+$grpCommit.Controls.Add($lblCommitRowId)
+$txtCommitRowId = New-Object System.Windows.Forms.TextBox
+$txtCommitRowId.Location = New-Object System.Drawing.Point(486, 46)
+$txtCommitRowId.Size = New-Object System.Drawing.Size(90, 24)
+$grpCommit.Controls.Add($txtCommitRowId)
+$script:CommitRowIdBox = $txtCommitRowId
 function Invoke-CommitMechanism {
 param([string]$Mech)
 $field = $script:CommitFieldBox.SelectedItem.ToString()
@@ -166,7 +176,14 @@ if ($null -eq (Get-NumberOrNull $valueText)) {
 [System.Windows.Forms.MessageBox]::Show("值必须是数字，现在是：$valueText", '测试面板', 'OK', 'Warning') | Out-Null
 return
 }
-Invoke-Smoke "faces commit $Mech $field $valueText" @('faces', 'commit', $Mech, $field, $valueText)
+$rowIdText = $script:CommitRowIdBox.Text.Trim()
+$smokeArgs = @('faces', 'commit', $Mech, $field, $valueText)
+$label = "faces commit $Mech $field $valueText"
+if ($rowIdText) {
+$smokeArgs += $rowIdText
+$label += " row_id=$rowIdText"
+}
+Invoke-Smoke $label $smokeArgs
 }
 Add-PanelButton $grpCommit 'setvalue' 14 82 110 { Invoke-CommitMechanism 'setvalue'} | Out-Null
 Add-PanelButton $grpCommit 'grouped' 136 82 110 { Invoke-CommitMechanism 'grouped'} | Out-Null
