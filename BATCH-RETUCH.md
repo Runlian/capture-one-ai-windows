@@ -282,12 +282,17 @@
   auto_levels、auto_hdr、auto_exposure（白平衡默认不开）；Helper.Create 传 null
   居然成功了（构造时不校验）；画面没变（因为上面两个没调起来）。另：probe 一开始被拒是
   新电脑上从来没成功克隆过，candidates.json 不存在——克隆成功一次就有了。
-- 试调 v2：`smart sig` 追加 5 个实现类的签名 + 服务定位器搜索 + 文档服务提示 +
-  SmartAdjustmentsHelper 的子类；`smart probe` 改按真实构造试（MatchLookManager/
-  JobManager 传 null 探路，AutoAdjuster 传 document + 属性名列表、失败再试空数组，
-  Helper.Create 成功后继续调 CalculateAutoAdjustments + ApplyAdjustmentsToVariant，
-  再多一个改后快照）。面板按钮不变。
+- 试调 v2 结果（2026-12-10 22:29，真机，克隆 bbd69e15）：MatchLookManager/JobManager
+  传 null 构造都成功，但 SetReference/Apply 一调就空引用（服务必须是真的）；
+  AutoAdjuster 传 (document, 属性名) 构造成功，SetDocument/Adjust 都成功，但快照
+  没变（可能是异步、也可能是这张本身不用调，要看 C1 里画面）；Helper.Create、
+  Calculate（True）、Apply（Color）全成功，曝光 0 → -0.03，色温/色相没变
+  （默认不开白平衡）；affects 在计算前是空的。结论：AutoAdjust 的 Helper 路通了，
+  变化小是因为这张本身曝光正常；Match Look 还要找真服务。
+- 试调 v3：快照加到 10 个标量 + RGB 色阶（看色阶/HDR 动没动）；calc 之后再调一次
+  affects（看算完影响了哪些）；其余不变。
 - 跑法：git pull 后先点“编译引擎 build.ps1”（C# 改了都要编一遍），编好重启 C1，
-  再克隆一张测试照，点“smart probe 一起试”。
+  再克隆一张测试照，先点“smart sig 签名”（看服务定位器 v2 的结果），再点
+  “smart probe 一起试”，最后在 C1 里看克隆的画面。
 - 注意：C# 侧在 VM 里编不过（要 Windows 上 Roslyn 编译），改完要先在 Windows 上跑 build.ps1
   编译，编过才能进 C1；mock 测试只验了 smoke.py 侧的接线。

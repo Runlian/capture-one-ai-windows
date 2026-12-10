@@ -613,7 +613,15 @@ def cmd_smart(args=None):
             print(f"  步骤 {s.get('step')}：失败 — {s.get('error')}")
     def _show(tag, snap):
         if snap:
-            print(f"  {tag}：曝光 {snap.get('exposure')}，色温 {snap.get('temperature')}K，色相 {snap.get('tint')}")
+            lv = snap.get("levels_rgb") or {}
+            lv_txt = ""
+            if isinstance(lv, dict) and "input_black" in lv:
+                lv_txt = (f"，色阶黑 {lv.get('input_black'):.1f}/白 {lv.get('input_white'):.1f}"
+                          f"/中间 {lv.get('midtone'):.2f}")
+            print(f"  {tag}：曝光 {snap.get('exposure')}，色温 {snap.get('temperature')}K，色相 {snap.get('tint')}，"
+                  f"对比 {snap.get('contrast')}，亮度 {snap.get('brightness')}，饱和 {snap.get('saturation')}，"
+                  f"高光 {snap.get('highlight_recovery')}，阴影 {snap.get('shadow_recovery')}，"
+                  f"白场 {snap.get('white_recovery')}，黑场 {snap.get('black_recovery')}{lv_txt}")
     _show("改前", r.get("before"))
     _show("Match Look 后", r.get("after_matchlook"))
     _show("AutoAdjust 后", r.get("after_adjust"))

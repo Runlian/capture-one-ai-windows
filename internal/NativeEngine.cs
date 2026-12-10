@@ -1387,7 +1387,19 @@ public static class C1NativeEngine
                         try{var r=call();steps.Add(new{step=label,ok=true,result=r?.ToString()});return r;}
                         catch(Exception e){steps.Add(new{step=label,ok=false,error=(e.InnerException??e).Message});return null;}
                     }
-                    object Snap()=>new{exposure=ReadField(variant!,"exposure"),temperature=ReadField(variant!,"temperature"),tint=ReadField(variant!,"tint")};
+                    object Snap()
+                    {
+                        object? Levels()
+                        {
+                            try{return ReadLevels(variant!,"rgb");}
+                            catch(Exception e){return new{error=(e.InnerException??e).Message};}
+                        }
+                        return new{exposure=ReadField(variant!,"exposure"),temperature=ReadField(variant!,"temperature"),tint=ReadField(variant!,"tint"),
+                            contrast=ReadField(variant!,"contrast"),brightness=ReadField(variant!,"brightness"),saturation=ReadField(variant!,"saturation"),
+                            highlight_recovery=ReadField(variant!,"highlight_recovery"),shadow_recovery=ReadField(variant!,"shadow_recovery"),
+                            white_recovery=ReadField(variant!,"white_recovery"),black_recovery=ReadField(variant!,"black_recovery"),
+                            levels_rgb=Levels()};
+                    }
                     var before=Snap();
                     // --- Match Look：sig 已证明 JobManager 没有无参构造
                     //（要 MatchLookManager + Func<IntPtr> + IUserLog），
@@ -1436,6 +1448,7 @@ public static class C1NativeEngine
                         if(pars!=null)
                         {
                             ProbeStep("helper_calc",()=>Invoke(helper,"CalculateAutoAdjustments",pars,null,null));
+                            ProbeStep("helper_affects_after",()=>Invoke(helper,"WhatDoesTheAutoAdjustmentsAffect"));
                             ProbeStep("helper_apply",()=>Invoke(helper,"ApplyAdjustmentsToVariant",true));
                         }
                     }
