@@ -275,6 +275,7 @@
   VariantPropertyAutoAdjuster SetDocument/Adjust、AutoAdjustParameters 默认值、
   Helper.Create 传 null 探路；每步独立报 ok/error，跑完不恢复，看画面和面板值判断）。
   面板新增“自动调色探针”组。链路不变，probe 是写操作（引擎 RequireTarget 拦原图）。
-- 跑法：先克隆一张测试照，再点“smart sig 签名”看构造，然后点“smart probe 一起试”。
+- 跑法：git pull 后先点“编译引擎 build.ps1”（C# 改了都要编一遍），编好重启 C1，
+  再克隆一张测试照，点“smart sig 签名”看构造，然后点“smart probe 一起试”。
 - 注意：C# 侧在 VM 里编不过（要 Windows 上 Roslyn 编译），改完要先在 Windows 上跑 build.ps1
   编译，编过才能进 C1；mock 测试只验了 smoke.py 侧的接线。

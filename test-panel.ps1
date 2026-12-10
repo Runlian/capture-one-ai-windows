@@ -1,7 +1,7 @@
 <#
 Capture One 测试面板
 用法：在仓库根目录双击“启动测试面板.bat”，或在 PowerShell 里跑.\test-panel.ps1。
-点按钮就跑一条 smoke.py 命令（或启动 Capture One），结果显示在下面的输出框里。
+点按钮就跑一条 smoke.py 命令（或启动 Capture One、编译引擎），结果显示在下面的输出框里。
 需要：Windows + PowerShell 7（或 5.1）+ Python（优先仓库.venv，没有就用系统 python/py）。
 注意：按脸提交的每个机制都要用一个新克隆——先点，再点机制按钮。
 #>
@@ -230,9 +230,30 @@ Add-PanelButton $grpMeasure 'smart scan 智能调整' 358 26 170 { Invoke-Smoke 
 
 # ---- 工具 ----
 # ---- 自动调色探针 ----
-$grpAuto = New-PanelGroup '自动调色探针（写当前克隆，先点）' 532 76
+$grpAuto = New-PanelGroup '自动调色探针（先编译，再克隆，再跑）' 532 76
 Add-PanelButton $grpAuto 'smart sig 签名' 14 26 160 { Invoke-Smoke 'smart sig 签名' @('smart', 'sig')} | Out-Null
 Add-PanelButton $grpAuto 'smart probe 一起试' 186 26 180 { Invoke-Smoke 'smart probe 一起试' @('smart', 'probe')} | Out-Null
+Add-PanelButton $grpAuto '编译引擎 build.ps1' 378 26 170 {
+$buildScript = Join-Path $script:RepoDir 'internal\build.ps1'
+if (-not (Test-Path $buildScript)) {
+Invoke-PanelText '编译引擎' 'internal\build.ps1' "找不到 build.ps1：$buildScript`r`n"
+return
+}
+$pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+if (-not $pwshCmd) {
+Invoke-PanelText '编译引擎' 'internal\build.ps1' "找不到 pwsh（编译要求 PowerShell 7.6+）。`r`n"
+return
+}
+Set-Busy '编译引擎'
+try {
+$out = & $pwshCmd.Source -NoProfile -ExecutionPolicy Bypass -File $buildScript 2>&1 | Out-String
+if ($LASTEXITCODE -eq 0) { $out += "`r`n编好了。重启 Capture One 后新引擎才生效：先关 C1，再点工具里的启动 Capture One。`r`n" } else { $out += "`r`n编译失败，看上面的报错。`r`n" }
+Invoke-PanelText '编译引擎' 'pwsh internal\build.ps1' $out
+} catch {
+Invoke-PanelText '编译引擎' 'pwsh internal\build.ps1' "执行出错：$($_.Exception.Message)`r`n"
+}
+$form.Cursor = [System.Windows.Forms.Cursors]::Default
+} | Out-Null
 $grpTools = New-PanelGroup '工具' 618 76
 Add-PanelButton $grpTools 'git pull 拉代码' 14 26 140 {
 Set-Busy 'git pull'
