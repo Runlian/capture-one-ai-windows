@@ -541,34 +541,81 @@ def cmd_faces_commit(rest):
 
 
 def cmd_smart(args=None):
-    """Smart Adjustments 探针：扫描 C1 已加载程序集里名字带 Smart / AutoAdjust /
-    MatchLook 的类型，列出公开方法签名，看 C1 自带的智能调整（参考图→曝光+
-    白平衡，16.0+）有没有能从桥接够到的入口。只读，不写任何值。
-    用法：smoke.py smart scan"""
+    """Smart Adjustments 探针：scan 扫类型名；sig 看关键类的构造/签名；
+    probe 在当前克隆上试调 Match Look + AutoAdjust（写操作，跑完不恢复，
+    用户在 C1 里看画面和面板值判断）。
+    用法：smoke.py smart scan | sig | probe"""
     action = args[0] if args else "scan"
-    if action != "scan":
-        print("smart 用法：smoke.py smart scan")
+    if action not in ("scan", "sig", "probe"):
+        print("smart 用法：smoke.py smart scan | sig | probe")
         sys.exit(1)
-    r = call("smart", {"action": "scan"}, "smart-scan.json")
+    r = call("smart", {"action": action}, f"smart-{action}.json")
     if r.get("status") != "ok":
-        print("smart 扫描被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        print(f"smart {action} 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
         sys.exit(1)
-    print(f"扫了 {r.get('assemblies_scanned')} 个程序集，命中 {r.get('count')} 个类型"
-          f"（关键词：{', '.join(r.get('keywords', []))}）：")
-    for m in r.get("matches", []):
-        print(f"  {m.get('type')} [{m.get('assembly')}]"
-              f"{' 接口' if m.get('is_interface') else ''}{' 抽象' if m.get('is_abstract') else ''}")
-        if m.get("base_type"):
-            print(f"    基类：{m['base_type']}")
-        for meth in m.get("methods", []):
-            print(f"    {meth}")
-        for prop in m.get("properties", []):
-            print(f"    属性 {prop}")
-        if m.get("non_public_methods"):
-            print(f"    （另有 {m['non_public_methods']} 个非公开方法，未列出）")
-    if not r.get("matches"):
-        print("  一个都没找到：C1 自带的智能调整不在已加载程序集的公开类型名里，"
-              "这条路要换个找法（比如从界面模型里找 Smart 调整工具的 ViewModel）。")
+    if action == "scan":
+        print(f"扫了 {r.get('assemblies_scanned')} 个程序集，命中 {r.get('count')} 个类型"
+              f"（关键词：{', '.join(r.get('keywords', []))}）：")
+        for m in r.get("matches", []):
+            print(f"  {m.get('type')} [{m.get('assembly')}]"
+                  f"{' 接口' if m.get('is_interface') else ''}{' 抽象' if m.get('is_abstract') else ''}")
+            if m.get("base_type"):
+                print(f"    基类：{m['base_type']}")
+            for meth in m.get("methods", []):
+                print(f"    {meth}")
+            for prop in m.get("properties", []):
+                print(f"    属性 {prop}")
+            if m.get("non_public_methods"):
+                print(f"    （另有 {m['non_public_methods']} 个非公开方法，未列出）")
+        if not r.get("matches"):
+            print("  一个都没找到：C1 自带的智能调整不在已加载程序集的公开类型名里，"
+                  "这条路要换个找法（比如从界面模型里找 Smart 调整工具的 ViewModel）。")
+        return
+    if action == "sig":
+        for t in r.get("types", []):
+            if not t.get("found"):
+                print(f"  {t.get('type')}：没找到")
+                continue
+            s = t["sig"]
+            print(f"  {s.get('type')} [{s.get('assembly')}]"
+                  f"{' 接口' if s.get('is_interface') else ''}{' 抽象' if s.get('is_abstract') else ''}{' 枚举' if s.get('is_enum') else ''}")
+            if s.get("base_type"):
+                print(f"    基类：{s['base_type']}")
+            for c in s.get("ctors", []):
+                print(f"    构造：{c}")
+            for meth in s.get("methods", []):
+                print(f"    {meth}")
+            for prop in s.get("properties", []):
+                print(f"    属性 {prop}")
+            for ev in s.get("enum_values", []):
+                print(f"    枚举值 {ev}")
+        for im in r.get("impls", []):
+            impls = im.get("implementations", [])
+            print(f"  {im.get('interface_name')} 的实现：{', '.join(impls) if impls else '（没找到）'}")
+        print(f"  当前变体是 IVariant：{r.get('variant_is_ivariant')}")
+        for h in r.get("variant_member_hints", []):
+            print(f"  变体成员提示：{h}")
+        for h in r.get("document_member_hints", []):
+            print(f"  文档成员提示：{h}")
+        return
+    # probe
+    for s in r.get("steps", []):
+        if s.get("ok"):
+            extra = f" — {s['result']}" if s.get("result") else ""
+            print(f"  步骤 {s.get('step')}：成功{extra}")
+        else:
+            print(f"  步骤 {s.get('step')}：失败 — {s.get('error')}")
+    def _show(tag, snap):
+        if snap:
+            print(f"  {tag}：曝光 {snap.get('exposure')}，色温 {snap.get('temperature')}K，色相 {snap.get('tint')}")
+    _show("改前", r.get("before"))
+    _show("Match Look 后", r.get("after_matchlook"))
+    _show("AutoAdjust 后", r.get("after_adjust"))
+    pd = r.get("params_default")
+    if pd:
+        on = [k for k, v in pd.items() if v is True]
+        print(f"  AutoAdjust 默认开：{', '.join(on) if on else '（全关）'}")
+    print("注意：这次不恢复。请在 C1 里看这张克隆的画面和面板值，再判断自动调色有没有生效。")
 
 
 # 测算探针：曝光/白平衡目标值（只读，不写任何值）

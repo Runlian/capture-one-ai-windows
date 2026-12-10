@@ -262,13 +262,19 @@
     （只抄白平衡，还是白平衡+曝光一起抄）。
   - **探 C1 自带的智能调整**：C1 16.0+ 自带 Smart Adjustments（设参考图 → 智能曝光+智能白平衡，
     只调背景层、依赖人脸，也能存成 Smart Style）。桥接现在调不到它，得先探内部接口在不在。
-- 探针已建（只读，未在真机上跑过）：`smoke.py smart scan`，面板“测算”组里也有按钮。
-  扫描 C1 已加载程序集里名字带 Smart / AutoAdjust / MatchLook 的类型，列出公开方法签名
-  （类型/方法限量，另数非公开方法个数）。链路：smoke.py → `c1ai smart` → core `smart`
-  → windows_backend.smart → 引擎 `smart` 命令（`internal/NativeEngine.cs`）。
-  引擎侧是只读的（read_only 里加了 smart），不调任何方法、不写值。
-- 跑法：C1 打开测试 Session，面板点“smart scan 智能调整”，或 `smoke.py smart scan`。
-  命中了就有下一步（看方法签名怎么设参考图、怎么触发应用）；一个都没命中，说明智能调整
-  不在已加载程序集的公开类型名里，得换找法（比如从界面模型里找 Smart 调整工具的 ViewModel）。
+- 扫描结果（2026-12-10 21:58，新电脑真机）：216 个程序集，命中 80 个类型（到上限）。
+  关键的公开入口都在：`MatchLookJobManager.SetReference(IVariant[])` /
+  `Apply(IVariant[], IVariant)`（参考图调色，接口最简单）；`MatchLookManager.SetReference` /
+  `Apply`（要 IBlockingAction + IMatchLookErrorHandler）；`AutoAdjustHelper.Create` /
+  `CalculateAutoAdjustments(AutoAdjustParameters)` / `ApplyAdjustmentsToVariant`，
+  参数是一排开关（白平衡/曝光/色阶/HDR/去雾/旋转/除尘）；`SmartAdjustmentsHelper` 是
+  抽象类，要配 ISmartAdjustmentsCalculator，先放后。
+- 运行时探针已建：`smoke.py smart sig`（看关键类的构造/签名/接口实现、变体是不是
+  IVariant、文档上有没有交出 AvailabilityChecker/Capabilities 的成员）+
+  `smoke.py smart probe`（在当前克隆上试调：JobManager SetReference/Apply、
+  VariantPropertyAutoAdjuster SetDocument/Adjust、AutoAdjustParameters 默认值、
+  Helper.Create 传 null 探路；每步独立报 ok/error，跑完不恢复，看画面和面板值判断）。
+  面板新增“自动调色探针”组。链路不变，probe 是写操作（引擎 RequireTarget 拦原图）。
+- 跑法：先克隆一张测试照，再点“smart sig 签名”看构造，然后点“smart probe 一起试”。
 - 注意：C# 侧在 VM 里编不过（要 Windows 上 Roslyn 编译），改完要先在 Windows 上跑 build.ps1
   编译，编过才能进 C1；mock 测试只验了 smoke.py 侧的接线。

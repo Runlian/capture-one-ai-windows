@@ -155,11 +155,12 @@ class Core:
                     return dict(result, status="ok", target=observation["target"],
                                 observation_token=observation["observation_token"])
                 if command == "smart":
-                    # Smart Adjustments 探针：只读的类型扫描，不写值；目标校验仍走
-                    # faces/ranges 同款流程（当前选中照片必须与观察一致）。
+                    # Smart Adjustments 探针：scan/sig 只读的类型扫描；probe 在克隆上
+                    # 试调 Match Look + AutoAdjust（写操作，引擎侧 RequireTarget 拦原图）。
+                    # 目标校验走 faces/ranges 同款流程（当前选中照片必须与观察一致）。
                     action = request.get("action", "scan")
-                    if action != "scan":
-                        raise Refused("invalid_action", "smart action must be scan")
+                    if action not in ("scan", "sig", "probe"):
+                        raise Refused("invalid_action", "smart action must be scan, sig or probe")
                     probe = getattr(self.backend, "smart", None)
                     if not callable(probe):
                         raise Refused("unsupported", "This backend has no smart-adjustments probe")

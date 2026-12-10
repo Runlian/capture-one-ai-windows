@@ -34,7 +34,7 @@ exit 1
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Capture One 测试面板'
-$form.ClientSize = New-Object System.Drawing.Size(804, 868)
+$form.ClientSize = New-Object System.Drawing.Size(804, 954)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object System.Drawing.Font('Microsoft YaHei', 9)
 
@@ -45,7 +45,7 @@ $lblInfo.Text = "仓库：$($script:RepoDir) | Python：$($script:Python)"
 $form.Controls.Add($lblInfo)
 
 $txtOutput = New-Object System.Windows.Forms.TextBox
-$txtOutput.Location = New-Object System.Drawing.Point(12, 618)
+$txtOutput.Location = New-Object System.Drawing.Point(12, 704)
 $txtOutput.Size = New-Object System.Drawing.Size(780, 210)
 $txtOutput.Multiline = $true
 $txtOutput.ScrollBars = 'Both'
@@ -55,7 +55,7 @@ $txtOutput.Font = New-Object System.Drawing.Font('Consolas', 10)
 $form.Controls.Add($txtOutput)
 
 $lblStatus = New-Object System.Windows.Forms.Label
-$lblStatus.Location = New-Object System.Drawing.Point(12, 836)
+$lblStatus.Location = New-Object System.Drawing.Point(12, 922)
 $lblStatus.Size = New-Object System.Drawing.Size(780, 20)
 $lblStatus.Text = '就绪'
 $form.Controls.Add($lblStatus)
@@ -229,7 +229,11 @@ Add-PanelButton $grpMeasure 'measure face 脸区' 186 26 160 { Invoke-Smoke 'mea
 Add-PanelButton $grpMeasure 'smart scan 智能调整' 358 26 170 { Invoke-Smoke 'smart scan 智能调整' @('smart', 'scan')} | Out-Null
 
 # ---- 工具 ----
-$grpTools = New-PanelGroup '工具' 532 76
+# ---- 自动调色探针 ----
+$grpAuto = New-PanelGroup '自动调色探针（写当前克隆，先点）' 532 76
+Add-PanelButton $grpAuto 'smart sig 签名' 14 26 160 { Invoke-Smoke 'smart sig 签名' @('smart', 'sig')} | Out-Null
+Add-PanelButton $grpAuto 'smart probe 一起试' 186 26 180 { Invoke-Smoke 'smart probe 一起试' @('smart', 'probe')} | Out-Null
+$grpTools = New-PanelGroup '工具' 618 76
 Add-PanelButton $grpTools 'git pull 拉代码' 14 26 140 {
 Set-Busy 'git pull'
 try {

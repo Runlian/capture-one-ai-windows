@@ -667,6 +667,7 @@ public static class C1NativeEngine
         bool dispatched=false;
         bool strayhairStatus=true;
         bool facesReadOnly=true;
+        bool smartReadOnly=true;
         try
         {
             using var input=JsonDocument.Parse(json);var request=input.RootElement;string command=request.GetProperty("command").GetString()??"";
@@ -1196,7 +1197,21 @@ public static class C1NativeEngine
             else if(command=="smart")
             {
                 string action=request.TryGetProperty("action",out var smartAction)?smartAction.GetString()!:"scan";
-                if(action!="scan")throw new InvalidOperationException("smart action must be scan");
+                if(action!="scan"&&action!="sig"&&action!="probe")throw new InvalidOperationException("smart action must be scan, sig or probe");
+                bool smartWrite=action=="probe";
+                smartReadOnly=!smartWrite;
+                if(smartWrite)RequireTarget(request,variant!,document!,true);
+                Type? FindSmartType(string fullName)
+                {
+                    foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        try{var t=asm.GetType(fullName);if(t!=null)return t;}
+                        catch{continue;}
+                    }
+                    return null;
+                }
+                if(action=="scan")
+                {
                 // 只读：扫描已加载程序集里名字带 Smart / AutoAdjust / MatchLook 的类型，
                 // 看 C1 自带的智能调整（Smart Adjustments：参考图→曝光+白平衡，16.0+，
                 // 只调背景层、依赖人脸）有没有能从桥接够到的入口。只列公开方法签名，
@@ -1228,6 +1243,140 @@ public static class C1NativeEngine
                     if(matches.Count>=80)break;
                 }
                 data=new {target=Target(variant,document),action,keywords,assemblies_scanned=AppDomain.CurrentDomain.GetAssemblies().Length,matched_assemblies=matchedAssemblies.ToArray(),count=matches.Count,matches=matches.ToArray()};
+                }
+                else if(action=="sig")
+                {
+                    // 构造函数 + 方法签名 + 接口实现，全部只读。先看构造，才能决定
+                    // 运行时怎么 new（JobManager / AutoAdjuster 是不是无参构造、
+                    // MatchLookManager 要不要传参、有哪些接口实现类能拿来当回调）。
+                    string[] sigTargets=new[]{
+                        "P1.C1.Tools.MatchLook.MatchLookJobManager",
+                        "P1.C1.Core.MatchLook.MatchLookManager",
+                        "P1.C1.Components.AutoAdjust.AutoAdjustHelper",
+                        "P1.C1.Components.InspectorTools.VariantPropertyAutoAdjuster",
+                        "P1.C1.Core.AutoAdjustParameters",
+                        "P1.C1.Core.Presets.MatchLookPresetModel",
+                        "P1.C1.ImageCoreWrapper.Automation.SmartAdjustmentsHelper",
+                        "P1.C1.ImageCoreWrapper.Automation.ISmartAdjustmentsCalculator",
+                        "P1.C1.Core.MatchLook.IMatchLookErrorHandler",
+                        "P1.C1.Core.Interfaces.IBlockingAction",
+                        "P1.C1.Core.IVariant",
+                        "P1.C1.ImageCoreWrapper.Automation.SmartAdjustmentKey",
+                        "P1.ModelCoreWrapper.McSmartAdjustments"};
+                    object TypeSig(Type t)
+                    {
+                        return new{type=t.FullName,assembly=t.Assembly.GetName().Name,is_interface=t.IsInterface,is_abstract=t.IsAbstract,is_enum=t.IsEnum,
+                            base_type=t.BaseType?.FullName,
+                            interfaces=t.GetInterfaces().Take(8).Select(i=>i.FullName).ToArray(),
+                            ctors=t.GetConstructors(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance).Take(8).Select(c=>c.ToString()).ToArray(),
+                            ctor_count=t.GetConstructors(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance).Length,
+                            methods=t.GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(40).Select(m=>m.ToString()).ToArray(),
+                            properties=t.GetProperties(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Take(12).Select(p=>p.Name+":"+p.PropertyType.FullName).ToArray(),
+                            enum_values=t.IsEnum?Enum.GetNames(t):Array.Empty<string>()};
+                    }
+                    var sigs=new List<object>();
+                    foreach(var name in sigTargets)
+                    {
+                        var t=FindSmartType(name);
+                        if(t==null)sigs.Add(new{type=name,found=false});
+                        else sigs.Add(new{type=name,found=true,sig=TypeSig(t)});
+                    }
+                    object Impls(string ifaceName)
+                    {
+                        var iface=FindSmartType(ifaceName);
+                        if(iface==null)return new{interface_name=ifaceName,found=false,implementations=Array.Empty<string>()};
+                        var impls=new List<string>();
+                        foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+                        {
+                            Type[] types;
+                            try{types=asm.GetTypes();}
+                            catch(ReflectionTypeLoadException ex){types=ex.Types.Where(x=>x!=null).Select(x=>x!).ToArray();}
+                            catch{continue;}
+                            foreach(var t in types)
+                            {
+                                if(t==null||t.IsAbstract||t.IsInterface)continue;
+                                if(iface.IsAssignableFrom(t))impls.Add(t.FullName+" ["+asm.GetName().Name+"]");
+                                if(impls.Count>=10)break;
+                            }
+                            if(impls.Count>=10)break;
+                        }
+                        return new{interface_name=ifaceName,found=true,implementations=impls.ToArray()};
+                    }
+                    var ivariantSig=FindSmartType("P1.C1.Core.IVariant");
+                    bool? variantIsIvariant=ivariantSig==null?null:ivariantSig.IsAssignableFrom(variant!.GetType());
+                    string[] MemberHints(object? o)
+                    {
+                        if(o==null)return Array.Empty<string>();
+                        var hits=new List<string>();
+                        foreach(var m in o.GetType().GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static))
+                        {
+                            if(m.IsSpecialName)continue;
+                            var rt=m.ReturnType.FullName??"";
+                            if(rt.Contains("AvailabilityChecker")||rt.Contains("Capabilities"))hits.Add(m.ToString()!);
+                            if(hits.Count>=10)break;
+                        }
+                        foreach(var p in o.GetType().GetProperties(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static))
+                        {
+                            var pt=p.PropertyType.FullName??"";
+                            if(pt.Contains("AvailabilityChecker")||pt.Contains("Capabilities"))hits.Add(p.Name+":"+pt);
+                            if(hits.Count>=10)break;
+                        }
+                        return hits.ToArray();
+                    }
+                    data=new{target=Target(variant,document),action,
+                        types=sigs.ToArray(),
+                        impls=new[]{Impls("P1.C1.ImageCoreWrapper.Automation.ISmartAdjustmentsCalculator"),Impls("P1.C1.Core.MatchLook.IMatchLookErrorHandler"),Impls("P1.C1.Core.Interfaces.IBlockingAction")},
+                        variant_is_ivariant=variantIsIvariant,
+                        variant_member_hints=MemberHints(variant),document_member_hints=MemberHints(document)};
+                }
+                else if(action=="probe")
+                {
+                    // 运行时试调：Match Look 和 AutoAdjust 一起探。每步独立报 ok/error，
+                    // 一步失败不拦后面的。只在登记过的候选变体（克隆）上跑，
+                    // RequireTarget 上面已经拦过原图。跑完不恢复——用户要在 C1 里
+                    // 看画面和面板值判断自动调色有没有生效。
+                    var steps=new List<object>();
+                    object? ProbeStep(string label,Func<object?> call)
+                    {
+                        try{var r=call();steps.Add(new{step=label,ok=true,result=r?.ToString()});return r;}
+                        catch(Exception e){steps.Add(new{step=label,ok=false,error=(e.InnerException??e).Message});return null;}
+                    }
+                    object Snap()=>new{exposure=ReadField(variant!,"exposure"),temperature=ReadField(variant!,"temperature"),tint=ReadField(variant!,"tint")};
+                    var before=Snap();
+                    // --- Match Look：JobManager 是最简单的入口（SetReference/Apply
+                    // 不需要 IBlockingAction / IMatchLookErrorHandler）---
+                    Type? jmType=FindSmartType("P1.C1.Tools.MatchLook.MatchLookJobManager");
+                    object? jm=ProbeStep("matchlook_jobmanager_ctor",()=>jmType==null?throw new InvalidOperationException("MatchLookJobManager 类型没找到"):Activator.CreateInstance(jmType));
+                    var ivariant=FindSmartType("P1.C1.Core.IVariant");
+                    bool isIvariant=ivariant!=null&&ivariant.IsAssignableFrom(variant!.GetType());
+                    steps.Add(new{step="variant_is_ivariant",ok=isIvariant,error=isIvariant?null:"当前变体不是 IVariant，MatchLookJobManager 用不了"});
+                    if(jm!=null&&isIvariant)
+                    {
+                        var arr=Array.CreateInstance(ivariant!,1);
+                        arr.SetValue(variant,0);
+                        ProbeStep("matchlook_setref",()=>Invoke(jm,"SetReference",arr));
+                        ProbeStep("matchlook_apply",()=>Invoke(jm,"Apply",arr,variant));
+                    }
+                    var afterMatchLook=Snap();
+                    // --- AutoAdjust：VariantPropertyAutoAdjuster 最简单（只传 document）---
+                    Type? aaType=FindSmartType("P1.C1.Components.InspectorTools.VariantPropertyAutoAdjuster");
+                    object? adjuster=ProbeStep("autoadjuster_ctor",()=>aaType==null?throw new InvalidOperationException("VariantPropertyAutoAdjuster 类型没找到"):Activator.CreateInstance(aaType));
+                    if(adjuster!=null)
+                    {
+                        ProbeStep("autoadjuster_setdoc",()=>Invoke(adjuster,"SetDocument",document));
+                        ProbeStep("autoadjuster_adjust",()=>Invoke(adjuster,"Adjust"));
+                    }
+                    var afterAdjust=Snap();
+                    // --- AutoAdjustParameters 默认值 + Helper.Create（null 先探路）---
+                    object? pars=ProbeStep("params_default",()=>Static("P1.C1.Core.AutoAdjustParameters","NewDefault"));
+                    object? parsValues=null;
+                    if(pars!=null)
+                    {
+                        parsValues=new{auto_white_balance=Member(pars,"AutoWhiteBalance"),auto_levels=Member(pars,"AutoLevels"),auto_hdr=Member(pars,"AutoHDR"),auto_exposure=Member(pars,"AutoExposure"),auto_keystone_camera=Member(pars,"AutoKeystoneUsingCameraData"),auto_keystone_vertical=Member(pars,"AutoKeystoneVertical"),auto_keystone_horizontal=Member(pars,"AutoKeystoneHorizontal"),auto_keystone_both=Member(pars,"AutoKeystoneBoth"),auto_rotation=Member(pars,"AutoRotation"),auto_dust_removal=Member(pars,"AutoDustRemoval"),auto_brightness_contrast=Member(pars,"AutoBrightnessContrast")};
+                    }
+                    ProbeStep("helper_create_nulls",()=>Static("P1.C1.Components.AutoAdjust.AutoAdjustHelper","Create",variant!,null,null));
+                    data=new{target=Target(variant,document),action,steps=steps.ToArray(),before,after_matchlook=afterMatchLook,after_adjust=afterAdjust,params_default=parsValues};
+                }
             }
             else
             {
@@ -1249,7 +1398,7 @@ public static class C1NativeEngine
                 }
                 data=new {target=Target(variant,document),layer_uuid=LayerId(variant),values,selected_count=Convert.ToInt32(Member(Member(Selection(document),"SelectedVariants"),"Count"))};
             }
-            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||command=="smart"||(command=="strayhair"&&strayhairStatus)||(command=="faces"&&facesReadOnly),data});
+            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||(command=="smart"&&smartReadOnly)||(command=="strayhair"&&strayhairStatus)||(command=="faces"&&facesReadOnly),data});
         }
         catch(Exception e){return JsonSerializer.Serialize(new {status=dispatched?"outcome_unknown":"refused",error=new {code="INTERNAL_MODEL_ERROR",message=(e.InnerException??e).ToString()},dispatched,replay_allowed=false});}
     }

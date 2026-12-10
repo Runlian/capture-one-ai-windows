@@ -83,3 +83,6 @@ artifacts/
 /batch.json
 /faces-commit.json
 /faces-commit-sig.json
+/smart-scan.json
+/smart-sig.json
+/smart-probe.json
