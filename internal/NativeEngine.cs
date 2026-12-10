@@ -1377,6 +1377,7 @@ public static class C1NativeEngine
                     ProbeStep("helper_create_nulls",()=>Static("P1.C1.Components.AutoAdjust.AutoAdjustHelper","Create",variant!,null,null));
                     data=new{target=Target(variant,document),action,steps=steps.ToArray(),before,after_matchlook=afterMatchLook,after_adjust=afterAdjust,params_default=parsValues};
                 }
+                else throw new InvalidOperationException("smart action must be scan, sig or probe");
             }
             else
             {
