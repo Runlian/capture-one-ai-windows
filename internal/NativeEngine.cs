@@ -1262,7 +1262,12 @@ public static class C1NativeEngine
                         "P1.C1.Core.Interfaces.IBlockingAction",
                         "P1.C1.Core.IVariant",
                         "P1.C1.ImageCoreWrapper.Automation.SmartAdjustmentKey",
-                        "P1.ModelCoreWrapper.McSmartAdjustments"};
+                        "P1.ModelCoreWrapper.McSmartAdjustments",
+                        "P1.C1.ImageCoreWrapper.Automation.SmartAdjustmentsCalculator",
+                        "P1.C1.Core.MatchLook.MatchLookApplyErrorHandler",
+                        "P1.C1.Core.MatchLook.MatchLookSetReferenceErrorHandler",
+                        "P1.C1.Components.ActivityProgress.BlockingActionHelper",
+                        "P1.C1.Components.InspectorTools.VariantPropertyAutoAdjuster+GetAdjustableVariantProperties"};
                     object TypeSig(Type t)
                     {
                         return new{type=t.FullName,assembly=t.Assembly.GetName().Name,is_interface=t.IsInterface,is_abstract=t.IsAbstract,is_enum=t.IsEnum,
@@ -1323,11 +1328,52 @@ public static class C1NativeEngine
                         }
                         return hits.ToArray();
                     }
+                    // 找服务定位器：JobManager/MatchLookManager 要好几个服务才能 new，
+                    // 得看 C1 里有没有现成的解析入口；再看文档上有没有带
+                    // Service/Provider/Container/Manager 的成员。
+                    var serviceLocators=new List<object>();
+                    foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        Type[] types;
+                        try{types=asm.GetTypes();}
+                        catch(ReflectionTypeLoadException ex){types=ex.Types.Where(x=>x!=null).Select(x=>x!).ToArray();}
+                        catch{continue;}
+                        foreach(var t in types)
+                        {
+                            if(t==null)continue;
+                            var n=t.FullName??"";
+                            if(n.Contains("ServiceLocator")||n.Contains("ServiceProvider"))
+                                serviceLocators.Add(new{type=n,assembly=asm.GetName().Name,
+                                    static_methods=t.GetMethods(BindingFlags.Public|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(10).Select(m=>m.ToString()).ToArray()});
+                            if(serviceLocators.Count>=10)break;
+                        }
+                        if(serviceLocators.Count>=10)break;
+                    }
+                    string[] DocServiceHints()
+                    {
+                        if(document==null)return Array.Empty<string>();
+                        var hits=new List<string>();
+                        foreach(var m in document.GetType().GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static))
+                        {
+                            if(m.IsSpecialName)continue;
+                            var n=m.Name;
+                            if(n.Contains("Service")||n.Contains("Provider")||n.Contains("Container")||n.Contains("Manager"))hits.Add(m.ToString()!);
+                            if(hits.Count>=10)break;
+                        }
+                        foreach(var p in document.GetType().GetProperties(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static))
+                        {
+                            var n=p.Name;
+                            if(n.Contains("Service")||n.Contains("Provider")||n.Contains("Container")||n.Contains("Manager"))hits.Add(p.Name+":"+p.PropertyType.FullName);
+                            if(hits.Count>=10)break;
+                        }
+                        return hits.ToArray();
+                    }
                     data=new{target=Target(variant,document),action,
                         types=sigs.ToArray(),
-                        impls=new[]{Impls("P1.C1.ImageCoreWrapper.Automation.ISmartAdjustmentsCalculator"),Impls("P1.C1.Core.MatchLook.IMatchLookErrorHandler"),Impls("P1.C1.Core.Interfaces.IBlockingAction")},
+                        impls=new[]{Impls("P1.C1.ImageCoreWrapper.Automation.ISmartAdjustmentsCalculator"),Impls("P1.C1.Core.MatchLook.IMatchLookErrorHandler"),Impls("P1.C1.Core.Interfaces.IBlockingAction"),Impls("P1.C1.ImageCoreWrapper.Automation.SmartAdjustmentsHelper")},
                         variant_is_ivariant=variantIsIvariant,
-                        variant_member_hints=MemberHints(variant),document_member_hints=MemberHints(document)};
+                        variant_member_hints=MemberHints(variant),document_member_hints=MemberHints(document),
+                        service_locators=serviceLocators.ToArray(),document_service_hints=DocServiceHints()};
                 }
                 else if(action=="probe")
                 {
@@ -1343,10 +1389,15 @@ public static class C1NativeEngine
                     }
                     object Snap()=>new{exposure=ReadField(variant!,"exposure"),temperature=ReadField(variant!,"temperature"),tint=ReadField(variant!,"tint")};
                     var before=Snap();
-                    // --- Match Look：JobManager 是最简单的入口（SetReference/Apply
-                    // 不需要 IBlockingAction / IMatchLookErrorHandler）---
+                    // --- Match Look：sig 已证明 JobManager 没有无参构造
+                    //（要 MatchLookManager + Func<IntPtr> + IUserLog），
+                    // MatchLookManager 也要 6 个服务。先拿 null 探路：
+                    // 构造得出来、调得通，就说明这条路能走，服务后面再找真的；
+                    // 构造就抛错，就等 sig 的服务定位器结果。---
+                    Type? mlmType=FindSmartType("P1.C1.Core.MatchLook.MatchLookManager");
+                    object? mlm=ProbeStep("matchlook_manager_nulls",()=>mlmType==null?throw new InvalidOperationException("MatchLookManager 类型没找到"):Activator.CreateInstance(mlmType,new object?[]{null,null,null,null,null,null}));
                     Type? jmType=FindSmartType("P1.C1.Tools.MatchLook.MatchLookJobManager");
-                    object? jm=ProbeStep("matchlook_jobmanager_ctor",()=>jmType==null?throw new InvalidOperationException("MatchLookJobManager 类型没找到"):Activator.CreateInstance(jmType));
+                    object? jm=ProbeStep("matchlook_jobmanager_nulls",()=>jmType==null?throw new InvalidOperationException("MatchLookJobManager 类型没找到"):mlm==null?throw new InvalidOperationException("MatchLookManager 没构造出来，JobManager 没法试"):Activator.CreateInstance(jmType,mlm,null,null));
                     var ivariant=FindSmartType("P1.C1.Core.IVariant");
                     bool isIvariant=ivariant!=null&&ivariant.IsAssignableFrom(variant!.GetType());
                     steps.Add(new{step="variant_is_ivariant",ok=isIvariant,error=isIvariant?null:"当前变体不是 IVariant，MatchLookJobManager 用不了"});
@@ -1358,9 +1409,13 @@ public static class C1NativeEngine
                         ProbeStep("matchlook_apply",()=>Invoke(jm,"Apply",arr,variant));
                     }
                     var afterMatchLook=Snap();
-                    // --- AutoAdjust：VariantPropertyAutoAdjuster 最简单（只传 document）---
+                    // --- AutoAdjust：sig 已证明 AutoAdjuster 也没有无参构造，
+                    // 要 (ICaptureOneDocument, string[])。string[] 是可调属性名，
+                    // 先拿已知的调色属性名探路，失败再试空数组。---
                     Type? aaType=FindSmartType("P1.C1.Components.InspectorTools.VariantPropertyAutoAdjuster");
-                    object? adjuster=ProbeStep("autoadjuster_ctor",()=>aaType==null?throw new InvalidOperationException("VariantPropertyAutoAdjuster 类型没找到"):Activator.CreateInstance(aaType));
+                    string[] aaProps=new[]{"Exposure","Contrast","Brightness","Saturation","WhiteBalanceTemperature","WhiteBalanceTint","HighlightRecovery","ShadowRecovery","WhiteRecovery","BlackRecovery","Clarity","DehazeAmount"};
+                    object? adjuster=ProbeStep("autoadjuster_ctor_names",()=>aaType==null?throw new InvalidOperationException("VariantPropertyAutoAdjuster 类型没找到"):Activator.CreateInstance(aaType,document!,aaProps));
+                    if(adjuster==null)adjuster=ProbeStep("autoadjuster_ctor_empty",()=>aaType==null?throw new InvalidOperationException("VariantPropertyAutoAdjuster 类型没找到"):Activator.CreateInstance(aaType,document!,new string[0]));
                     if(adjuster!=null)
                     {
                         ProbeStep("autoadjuster_setdoc",()=>Invoke(adjuster,"SetDocument",document));
@@ -1374,8 +1429,18 @@ public static class C1NativeEngine
                     {
                         parsValues=new{auto_white_balance=Member(pars,"AutoWhiteBalance"),auto_levels=Member(pars,"AutoLevels"),auto_hdr=Member(pars,"AutoHDR"),auto_exposure=Member(pars,"AutoExposure"),auto_keystone_camera=Member(pars,"AutoKeystoneUsingCameraData"),auto_keystone_vertical=Member(pars,"AutoKeystoneVertical"),auto_keystone_horizontal=Member(pars,"AutoKeystoneHorizontal"),auto_keystone_both=Member(pars,"AutoKeystoneBoth"),auto_rotation=Member(pars,"AutoRotation"),auto_dust_removal=Member(pars,"AutoDustRemoval"),auto_brightness_contrast=Member(pars,"AutoBrightnessContrast")};
                     }
-                    ProbeStep("helper_create_nulls",()=>Static("P1.C1.Components.AutoAdjust.AutoAdjustHelper","Create",variant!,null,null));
-                    data=new{target=Target(variant,document),action,steps=steps.ToArray(),before,after_matchlook=afterMatchLook,after_adjust=afterAdjust,params_default=parsValues};
+                    object? helper=ProbeStep("helper_create_nulls",()=>Static("P1.C1.Components.AutoAdjust.AutoAdjustHelper","Create",variant!,null,null));
+                    if(helper!=null)
+                    {
+                        ProbeStep("helper_affects",()=>Invoke(helper,"WhatDoesTheAutoAdjustmentsAffect"));
+                        if(pars!=null)
+                        {
+                            ProbeStep("helper_calc",()=>Invoke(helper,"CalculateAutoAdjustments",pars,null,null));
+                            ProbeStep("helper_apply",()=>Invoke(helper,"ApplyAdjustmentsToVariant",true));
+                        }
+                    }
+                    var afterHelper=Snap();
+                    data=new{target=Target(variant,document),action,steps=steps.ToArray(),before,after_matchlook=afterMatchLook,after_adjust=afterAdjust,after_helper=afterHelper,params_default=parsValues};
                 }
                 else throw new InvalidOperationException("smart action must be scan, sig or probe");
             }

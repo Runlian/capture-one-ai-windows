@@ -269,13 +269,25 @@
   `CalculateAutoAdjustments(AutoAdjustParameters)` / `ApplyAdjustmentsToVariant`，
   参数是一排开关（白平衡/曝光/色阶/HDR/去雾/旋转/除尘）；`SmartAdjustmentsHelper` 是
   抽象类，要配 ISmartAdjustmentsCalculator，先放后。
-- 运行时探针已建：`smoke.py smart sig`（看关键类的构造/签名/接口实现、变体是不是
-  IVariant、文档上有没有交出 AvailabilityChecker/Capabilities 的成员）+
-  `smoke.py smart probe`（在当前克隆上试调：JobManager SetReference/Apply、
-  VariantPropertyAutoAdjuster SetDocument/Adjust、AutoAdjustParameters 默认值、
-  Helper.Create 传 null 探路；每步独立报 ok/error，跑完不恢复，看画面和面板值判断）。
-  面板新增“自动调色探针”组。链路不变，probe 是写操作（引擎 RequireTarget 拦原图）。
+- 签名结果（2026-12-10 22:20，真机）：JobManager 构造要 (MatchLookManager, Func<IntPtr>, IUserLog)，
+  没有无参构造；MatchLookManager 构造要 6 个服务；AutoAdjuster 构造要
+  (ICaptureOneDocument, string[])，也没有无参构造；AutoAdjustParameters 有无参构造 +
+  NewDefault/NewAllFalse；SmartAdjustmentKey 只有 SmartExposure / SmartWhiteBalance
+  两个值（智能调整只调曝光+白平衡）；三个接口都有现成实现类
+  （SmartAdjustmentsCalculator、MatchLookApply/SetReferenceErrorHandler、
+  BlockingActionHelper）；当前变体是 IVariant；变体/文档上没有交出
+  AvailabilityChecker/Capabilities 的成员。
+- 试调 v1 结果（2026-12-10 22:22，真机，克隆 76b3561a）：JobManager/AutoAdjuster
+  无参构造都失败（符合签名）；params_default 成功，NewDefault 默认开的是
+  auto_levels、auto_hdr、auto_exposure（白平衡默认不开）；Helper.Create 传 null
+  居然成功了（构造时不校验）；画面没变（因为上面两个没调起来）。另：probe 一开始被拒是
+  新电脑上从来没成功克隆过，candidates.json 不存在——克隆成功一次就有了。
+- 试调 v2：`smart sig` 追加 5 个实现类的签名 + 服务定位器搜索 + 文档服务提示 +
+  SmartAdjustmentsHelper 的子类；`smart probe` 改按真实构造试（MatchLookManager/
+  JobManager 传 null 探路，AutoAdjuster 传 document + 属性名列表、失败再试空数组，
+  Helper.Create 成功后继续调 CalculateAutoAdjustments + ApplyAdjustmentsToVariant，
+  再多一个改后快照）。面板按钮不变。
 - 跑法：git pull 后先点“编译引擎 build.ps1”（C# 改了都要编一遍），编好重启 C1，
-  再克隆一张测试照，点“smart sig 签名”看构造，然后点“smart probe 一起试”。
+  再克隆一张测试照，点“smart probe 一起试”。
 - 注意：C# 侧在 VM 里编不过（要 Windows 上 Roslyn 编译），改完要先在 Windows 上跑 build.ps1
   编译，编过才能进 C1；mock 测试只验了 smoke.py 侧的接线。

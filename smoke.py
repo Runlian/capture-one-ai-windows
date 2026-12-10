@@ -592,6 +592,12 @@ def cmd_smart(args=None):
         for im in r.get("impls", []):
             impls = im.get("implementations", [])
             print(f"  {im.get('interface_name')} 的实现：{', '.join(impls) if impls else '（没找到）'}")
+        for sl in r.get("service_locators", []):
+            print(f"  服务定位器 {sl.get('type')} [{sl.get('assembly')}]")
+            for meth in sl.get("static_methods", []):
+                print(f"    {meth}")
+        for h in r.get("document_service_hints", []):
+            print(f"  文档服务提示：{h}")
         print(f"  当前变体是 IVariant：{r.get('variant_is_ivariant')}")
         for h in r.get("variant_member_hints", []):
             print(f"  变体成员提示：{h}")
@@ -611,6 +617,7 @@ def cmd_smart(args=None):
     _show("改前", r.get("before"))
     _show("Match Look 后", r.get("after_matchlook"))
     _show("AutoAdjust 后", r.get("after_adjust"))
+    _show("Helper 计算+应用后", r.get("after_helper"))
     pd = r.get("params_default")
     if pd:
         on = [k for k, v in pd.items() if v is True]
