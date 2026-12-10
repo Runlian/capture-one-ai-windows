@@ -154,6 +154,20 @@ class Core:
                                    request.get("mechanism") if action == "commit" else None)
                     return dict(result, status="ok", target=observation["target"],
                                 observation_token=observation["observation_token"])
+                if command == "smart":
+                    # Smart Adjustments 探针：只读的类型扫描，不写值；目标校验仍走
+                    # faces/ranges 同款流程（当前选中照片必须与观察一致）。
+                    action = request.get("action", "scan")
+                    if action != "scan":
+                        raise Refused("invalid_action", "smart action must be scan")
+                    probe = getattr(self.backend, "smart", None)
+                    if not callable(probe):
+                        raise Refused("unsupported", "This backend has no smart-adjustments probe")
+                    observation = self._observe([])
+                    self._target(request.get("target"), observation["target"])
+                    result = probe(action, observation)
+                    return dict(result, status="ok", target=observation["target"],
+                                observation_token=observation["observation_token"])
                 if command == "operations":
                     return self._public_result(self._operations(request))
                 if command == "images" and request.get("action") == "list":

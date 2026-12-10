@@ -670,7 +670,7 @@ public static class C1NativeEngine
         try
         {
             using var input=JsonDocument.Parse(json);var request=input.RootElement;string command=request.GetProperty("command").GetString()??"";
-            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges","strayhair","faces"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
+            if(!new[]{"session","inspect","context","viewer","read","write","select","clone","layer","module","ranges","strayhair","faces","smart"}.Contains(command))throw new InvalidOperationException("unsupported internal command");
             var models=Models();var document=Document(models,false);
             if(command=="session")
             {
@@ -1193,6 +1193,42 @@ public static class C1NativeEngine
                     data=new {target=Target(variant,document),action,row_id=rowId,field,value=written,readback=FaceSummary(layer)};
                 }
             }
+            else if(command=="smart")
+            {
+                string action=request.TryGetProperty("action",out var smartAction)?smartAction.GetString()!:"scan";
+                if(action!="scan")throw new InvalidOperationException("smart action must be scan");
+                // 只读：扫描已加载程序集里名字带 Smart / AutoAdjust / MatchLook 的类型，
+                // 看 C1 自带的智能调整（Smart Adjustments：参考图→曝光+白平衡，16.0+，
+                // 只调背景层、依赖人脸）有没有能从桥接够到的入口。只列公开方法签名，
+                // 不调任何方法、不写值。类型/方法都限量，免得输出爆炸。
+                var keywords=new[]{"Smart","AutoAdjust","MatchLook"};
+                var matchedAssemblies=new HashSet<string>();
+                var matches=new List<object>();
+                foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    Type[] types;
+                    try{types=asm.GetTypes();}
+                    catch(ReflectionTypeLoadException ex){types=ex.Types.Where(t=>t!=null).Select(t=>t!).ToArray();}
+                    catch{continue;}
+                    foreach(var t in types)
+                    {
+                        if(t==null||t.FullName==null)continue;
+                        if(!keywords.Any(k=>t.FullName.IndexOf(k,StringComparison.OrdinalIgnoreCase)>=0))continue;
+                        if(matches.Count>=80)break;
+                        try
+                        {
+                            matchedAssemblies.Add(asm.GetName().Name??asm.FullName??"");
+                            matches.Add(new {type=t.FullName,assembly=asm.GetName().Name,is_interface=t.IsInterface,is_abstract=t.IsAbstract,base_type=t.BaseType?.FullName,
+                                non_public_methods=t.GetMethods(Flags|BindingFlags.Static).Count(m=>!m.IsPublic&&!m.IsSpecialName),
+                                methods=t.GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(40).Select(m=>m.ToString()).ToArray(),
+                                properties=t.GetProperties(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Take(12).Select(p=>p.Name+":"+p.PropertyType.FullName).ToArray()});
+                        }
+                        catch{continue;}
+                    }
+                    if(matches.Count>=80)break;
+                }
+                data=new {target=Target(variant,document),action,keywords,assemblies_scanned=AppDomain.CurrentDomain.GetAssemblies().Length,matched_assemblies=matchedAssemblies.ToArray(),count=matches.Count,matches=matches.ToArray()};
+            }
             else
             {
                 RequireTarget(request,variant!,document!,command=="write");
@@ -1213,7 +1249,7 @@ public static class C1NativeEngine
                 }
                 data=new {target=Target(variant,document),layer_uuid=LayerId(variant),values,selected_count=Convert.ToInt32(Member(Member(Selection(document),"SelectedVariants"),"Count"))};
             }
-            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||(command=="strayhair"&&strayhairStatus)||(command=="faces"&&facesReadOnly),data});
+            return JsonSerializer.Serialize(new {status="ok",backend="c1_internal_model",read_only=command=="read"||command=="inspect"||command=="context"||command=="ranges"||command=="smart"||(command=="strayhair"&&strayhairStatus)||(command=="faces"&&facesReadOnly),data});
         }
         catch(Exception e){return JsonSerializer.Serialize(new {status=dispatched?"outcome_unknown":"refused",error=new {code="INTERNAL_MODEL_ERROR",message=(e.InnerException??e).ToString()},dispatched,replay_allowed=false});}
     }

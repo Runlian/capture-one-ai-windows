@@ -1,4 +1,4 @@
-﻿<#
+<#
 Capture One 测试面板
 用法：在仓库根目录双击“启动测试面板.bat”，或在 PowerShell 里跑.\test-panel.ps1。
 点按钮就跑一条 smoke.py 命令（或启动 Capture One），结果显示在下面的输出框里。
@@ -226,6 +226,7 @@ Invoke-Smoke "retouch $field $valueText" @('retouch', $field, $valueText)
 $grpMeasure = New-PanelGroup '测算（只读，不写照片）' 446 76
 Add-PanelButton $grpMeasure 'measure 整图' 14 26 160 { Invoke-Smoke 'measure 整图' @('measure')} | Out-Null
 Add-PanelButton $grpMeasure 'measure face 脸区' 186 26 160 { Invoke-Smoke 'measure face 脸区' @('measure', 'face')} | Out-Null
+Add-PanelButton $grpMeasure 'smart scan 智能调整' 358 26 170 { Invoke-Smoke 'smart scan 智能调整' @('smart', 'scan')} | Out-Null
 
 # ---- 工具 ----
 $grpTools = New-PanelGroup '工具' 532 76

@@ -265,6 +265,9 @@ class WindowsBackend:
         return self._model_call({'command': 'faces', 'action': action, 'row_id': row_id,
                                  'field': field, 'value': value, 'mechanism': mechanism}, observation)
 
+    def smart(self, action, observation):
+        return self._model_call({'command': 'smart', 'action': action}, observation)
+
     def write_model(self, patch, before, observation):
         context=getattr(self,'action_context',None)
         if not context:

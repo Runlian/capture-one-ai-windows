@@ -19,6 +19,7 @@
   .\\.venv\\Scripts\\python.exe smoke.py stage2          # 第二阶段修图字段（experimental）：读 10 个现值，写 AI 降噪验证后恢复
   .\\.venv\\Scripts\\python.exe smoke.py strayhair status|set|clear|write  # 杂发探针：查保护遮罩与内外量量程；set 指定保护遮罩；write 内毛写测试
   .\\.venv\\Scripts\\python.exe smoke.py faces detect|layers|write|commit sig|<机制> <字段> <值>  # 按人精修探针：检出人脸；列出每张脸的修图层；write 第一层肤色均匀写测试；commit 试提交机制
+  .\\.venv\\Scripts\\python.exe smoke.py smart scan  # Smart Adjustments 探针：扫描 C1 程序集里 Smart/AutoAdjust/MatchLook 相关类型，只读
   .\\.venv\\Scripts\\python.exe smoke.py measure [face]    # 测算探针：整图直方图 → 曝光目标值 + 白平衡方向，只读不写；face 只测脸部区域
   .\\.venv\\Scripts\\python.exe smoke.py stale          # 第8项：在 C1 里切到另一个复制的测试 Session 后跑，预期被拒绝
   .\\.venv\\Scripts\\python.exe smoke.py batch          # 批量精修驱动 v1：当前选中照片克隆 → 全局固定精修（只写全局量，按脸写不进渲染）→ 报告追加到 batch.json；曝光/白平衡不动
@@ -539,6 +540,37 @@ def cmd_faces_commit(rest):
     print("注意：这次不恢复。请在 C1 里看这张脸的面板值和画面，再判断这个机制有没有进渲染。")
 
 
+def cmd_smart(args=None):
+    """Smart Adjustments 探针：扫描 C1 已加载程序集里名字带 Smart / AutoAdjust /
+    MatchLook 的类型，列出公开方法签名，看 C1 自带的智能调整（参考图→曝光+
+    白平衡，16.0+）有没有能从桥接够到的入口。只读，不写任何值。
+    用法：smoke.py smart scan"""
+    action = args[0] if args else "scan"
+    if action != "scan":
+        print("smart 用法：smoke.py smart scan")
+        sys.exit(1)
+    r = call("smart", {"action": "scan"}, "smart-scan.json")
+    if r.get("status") != "ok":
+        print("smart 扫描被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    print(f"扫了 {r.get('assemblies_scanned')} 个程序集，命中 {r.get('count')} 个类型"
+          f"（关键词：{', '.join(r.get('keywords', []))}）：")
+    for m in r.get("matches", []):
+        print(f"  {m.get('type')} [{m.get('assembly')}]"
+              f"{' 接口' if m.get('is_interface') else ''}{' 抽象' if m.get('is_abstract') else ''}")
+        if m.get("base_type"):
+            print(f"    基类：{m['base_type']}")
+        for meth in m.get("methods", []):
+            print(f"    {meth}")
+        for prop in m.get("properties", []):
+            print(f"    属性 {prop}")
+        if m.get("non_public_methods"):
+            print(f"    （另有 {m['non_public_methods']} 个非公开方法，未列出）")
+    if not r.get("matches"):
+        print("  一个都没找到：C1 自带的智能调整不在已加载程序集的公开类型名里，"
+              "这条路要换个找法（比如从界面模型里找 Smart 调整工具的 ViewModel）。")
+
+
 # 测算探针：曝光/白平衡目标值（只读，不写任何值）
 MEASURE_TARGET_LINEAR_MEDIAN = 0.18  # 目标线性亮度中位：18% 灰
 MEASURE_MAX_SHIFT_EV = 1.5           # 单张曝光偏移限幅（EV）
@@ -1019,6 +1051,7 @@ COMMANDS = {
     "stage2": lambda a: cmd_stage2(),
     "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
     "faces": lambda a: cmd_faces(a[0] if a else "detect", a[1:]),
+    "smart": lambda a: cmd_smart(a),
     "measure": lambda a: cmd_measure_face() if a and a[0] == "face" else cmd_measure(),
     "stale": lambda a: cmd_stale(),
     "batch": lambda a: cmd_batch(),
