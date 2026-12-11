@@ -254,6 +254,7 @@ Invoke-PanelText '编译引擎' 'pwsh internal\build.ps1' "执行出错：$($_.E
 }
 $form.Cursor = [System.Windows.Forms.Cursors]::Default
 } | Out-Null
+Add-PanelButton $grpAuto '一键自动调色' 560 26 150 { Invoke-Smoke '一键自动调色' @('autoadjust', 'default')} | Out-Null
 $grpTools = New-PanelGroup '工具' 618 76
 Add-PanelButton $grpTools 'git pull 拉代码' 14 26 140 {
 Set-Busy 'git pull'

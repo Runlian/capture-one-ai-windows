@@ -169,6 +169,21 @@ class Core:
                     result = probe(action, observation)
                     return dict(result, status="ok", target=observation["target"],
                                 observation_token=observation["observation_token"])
+                if command == "autoadjust":
+                    # 一键自动调色驱动（不是探针）：AutoAdjustHelper.Create → 按
+                    # preset 配参数 → Calculate → Apply，在当前克隆上跑。
+                    # 目标校验走 faces/ranges 同款流程（当前选中照片必须与观察一致）。
+                    preset = request.get("preset", "default")
+                    if preset not in ("default", "wb", "exposure", "levels", "all"):
+                        raise Refused("invalid_action", "autoadjust preset must be default, wb, exposure, levels or all")
+                    probe = getattr(self.backend, "autoadjust", None)
+                    if not callable(probe):
+                        raise Refused("unsupported", "This backend has no autoadjust driver")
+                    observation = self._observe([])
+                    self._target(request.get("target"), observation["target"])
+                    result = probe(preset, observation)
+                    return dict(result, status="ok", target=observation["target"],
+                                observation_token=observation["observation_token"])
                 if command == "operations":
                     return self._public_result(self._operations(request))
                 if command == "images" and request.get("action") == "list":

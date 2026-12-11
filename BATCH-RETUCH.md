@@ -289,10 +289,21 @@
   Calculate（True）、Apply（Color）全成功，曝光 0 → -0.03，色温/色相没变
   （默认不开白平衡）；affects 在计算前是空的。结论：AutoAdjust 的 Helper 路通了，
   变化小是因为这张本身曝光正常；Match Look 还要找真服务。
-- 试调 v3：快照加到 10 个标量 + RGB 色阶（看色阶/HDR 动没动）；calc 之后再调一次
-  affects（看算完影响了哪些）；其余不变。
-- 跑法：git pull 后先点“编译引擎 build.ps1”（C# 改了都要编一遍），编好重启 C1，
-  再克隆一张测试照，先点“smart sig 签名”（看服务定位器 v2 的结果），再点
-  “smart probe 一起试”，最后在 C1 里看克隆的画面。
+- 试调 v3 结果（2026-12-10 22:33，真机，克隆 d5ff4b4e）：sig v2 的服务定位器全是
+  System.Security.Cryptography 的假阳性（不是 C1 的 DI 入口），文档服务提示也只有
+  路径/同步/消息总线，没有 MatchLook 服务；SmartAdjustmentsHelper 没有子类
+  （这条路要靠静态方法或工厂）；SmartAdjustmentsCalculator 有 3 个构造
+  （McSmartAdjustments / 字节数组+键集合）；GetAdjustableVariantProperties 是
+  string[] Invoke(bool)。probe v3：helper calc/affects/apply 全成功，但快照全程没变——
+  因为这个克隆继承了 v2 的调整（曝光 -0.0296 还在），再算一次等于没动；Adjust()
+  还是成功但没变。结论：Helper 路已验证且改动会持久化（重启+克隆都还在），要看大变化
+  得找一张没调过的曝光/白平衡有问题的原片。
+- 驱动已建：`smoke.py autoadjust [default|wb|exposure|levels|all]`，在当前克隆上跑
+  Create → 配参数 → Calculate → Apply，跑完不恢复。default 是 C1 默认（色阶+HDR+
+  曝光，白平衡不开）；all 是默认+白平衡；wb/exposure/levels 只开一项。面板自动调色组
+  加了“一键自动调色”按钮（default）。sig 的服务定位器搜索只看 P1.* 程序集
+  （去掉加密类的假阳性），方法签名标出 [静态]（下次 sig 能看清哪些是静态入口）。
+- 跑法：找一张曝光或白平衡有问题的原片，克隆，点“一键自动调色”，在 C1 里看画面。
+  换开关用命令行：`smoke.py autoadjust wb`（只调白平衡）等。
 - 注意：C# 侧在 VM 里编不过（要 Windows 上 Roslyn 编译），改完要先在 Windows 上跑 build.ps1
   编译，编过才能进 C1；mock 测试只验了 smoke.py 侧的接线。

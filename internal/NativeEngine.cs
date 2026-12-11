@@ -121,6 +121,19 @@ public static class C1NativeEngine
     static readonly Dictionary<string,string> LevelProperties=new(){["input_black"]="Shadow",["input_white"]="Highlight",["midtone"]="Midtone",["output_black"]="TargetShadow",["output_white"]="TargetHighlight"};
     static Dictionary<string,double> ReadLevels(object variant,string channel)
         =>LevelProperties.ToDictionary(p=>p.Key,p=>Convert.ToDouble(ParameterValue(variant,p.Value+LevelChannels[channel]))*(p.Key=="midtone"?1:255));
+    static object Snapshot(object variant)
+    {
+        object? Levels()
+        {
+            try{return ReadLevels(variant,"rgb");}
+            catch(Exception e){return new{error=(e.InnerException??e).Message};}
+        }
+        return new{exposure=ReadField(variant,"exposure"),temperature=ReadField(variant,"temperature"),tint=ReadField(variant,"tint"),
+            contrast=ReadField(variant,"contrast"),brightness=ReadField(variant,"brightness"),saturation=ReadField(variant,"saturation"),
+            highlight_recovery=ReadField(variant,"highlight_recovery"),shadow_recovery=ReadField(variant,"shadow_recovery"),
+            white_recovery=ReadField(variant,"white_recovery"),black_recovery=ReadField(variant,"black_recovery"),
+            levels_rgb=Levels()};
+    }
     static object ReadMixer(object variant,string field)
     {
         var rows=Items(ParameterValue(variant,Mixers[field])).ToArray();
@@ -1235,7 +1248,7 @@ public static class C1NativeEngine
                             matchedAssemblies.Add(asm.GetName().Name??asm.FullName??"");
                             matches.Add(new {type=t.FullName,assembly=asm.GetName().Name,is_interface=t.IsInterface,is_abstract=t.IsAbstract,base_type=t.BaseType?.FullName,
                                 non_public_methods=t.GetMethods(Flags|BindingFlags.Static).Count(m=>!m.IsPublic&&!m.IsSpecialName),
-                                methods=t.GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(40).Select(m=>m.ToString()).ToArray(),
+                                methods=t.GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(40).Select(m=>(m.IsStatic?"[静态] ":"")+m.ToString()).ToArray(),
                                 properties=t.GetProperties(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Take(12).Select(p=>p.Name+":"+p.PropertyType.FullName).ToArray()});
                         }
                         catch{continue;}
@@ -1275,7 +1288,7 @@ public static class C1NativeEngine
                             interfaces=t.GetInterfaces().Take(8).Select(i=>i.FullName).ToArray(),
                             ctors=t.GetConstructors(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance).Take(8).Select(c=>c.ToString()).ToArray(),
                             ctor_count=t.GetConstructors(BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance).Length,
-                            methods=t.GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(40).Select(m=>m.ToString()).ToArray(),
+                            methods=t.GetMethods(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Where(m=>!m.IsSpecialName).Take(40).Select(m=>(m.IsStatic?"[静态] ":"")+m.ToString()).ToArray(),
                             properties=t.GetProperties(BindingFlags.Public|BindingFlags.Instance|BindingFlags.Static).Take(12).Select(p=>p.Name+":"+p.PropertyType.FullName).ToArray(),
                             enum_values=t.IsEnum?Enum.GetNames(t):Array.Empty<string>()};
                     }
@@ -1334,6 +1347,7 @@ public static class C1NativeEngine
                     var serviceLocators=new List<object>();
                     foreach(var asm in AppDomain.CurrentDomain.GetAssemblies())
                     {
+                        if(!((asm.GetName().Name??"").StartsWith("P1.")))continue;
                         Type[] types;
                         try{types=asm.GetTypes();}
                         catch(ReflectionTypeLoadException ex){types=ex.Types.Where(x=>x!=null).Select(x=>x!).ToArray();}
@@ -1387,19 +1401,7 @@ public static class C1NativeEngine
                         try{var r=call();steps.Add(new{step=label,ok=true,result=r?.ToString()});return r;}
                         catch(Exception e){steps.Add(new{step=label,ok=false,error=(e.InnerException??e).Message});return null;}
                     }
-                    object Snap()
-                    {
-                        object? Levels()
-                        {
-                            try{return ReadLevels(variant!,"rgb");}
-                            catch(Exception e){return new{error=(e.InnerException??e).Message};}
-                        }
-                        return new{exposure=ReadField(variant!,"exposure"),temperature=ReadField(variant!,"temperature"),tint=ReadField(variant!,"tint"),
-                            contrast=ReadField(variant!,"contrast"),brightness=ReadField(variant!,"brightness"),saturation=ReadField(variant!,"saturation"),
-                            highlight_recovery=ReadField(variant!,"highlight_recovery"),shadow_recovery=ReadField(variant!,"shadow_recovery"),
-                            white_recovery=ReadField(variant!,"white_recovery"),black_recovery=ReadField(variant!,"black_recovery"),
-                            levels_rgb=Levels()};
-                    }
+                    object Snap()=>Snapshot(variant!);
                     var before=Snap();
                     // --- Match Look：sig 已证明 JobManager 没有无参构造
                     //（要 MatchLookManager + Func<IntPtr> + IUserLog），
@@ -1456,6 +1458,45 @@ public static class C1NativeEngine
                     data=new{target=Target(variant,document),action,steps=steps.ToArray(),before,after_matchlook=afterMatchLook,after_adjust=afterAdjust,after_helper=afterHelper,params_default=parsValues};
                 }
                 else throw new InvalidOperationException("smart action must be scan, sig or probe");
+            }
+            else if(command=="autoadjust")
+            {
+                // 一键自动调色驱动（探针已验证的 Helper 路）：Create（checker/
+                // capabilities 传 null，构造时不校验）→ 按 preset 配参数 →
+                // Calculate → Apply。只写登记过的候选变体（克隆），RequireTarget
+                // 拦原图。跑完不恢复，用户在 C1 里看画面。
+                RequireTarget(request,variant!,document!,true);
+                string preset=request.TryGetProperty("preset",out var presetProp)?presetProp.GetString()!:"default";
+                if(preset!="default"&&preset!="wb"&&preset!="exposure"&&preset!="levels"&&preset!="all")throw new InvalidOperationException("autoadjust preset must be default, wb, exposure, levels or all");
+                var steps=new List<object>();
+                object? DriveStep(string label,Func<object?> call)
+                {
+                    try{var r=call();steps.Add(new{step=label,ok=true,result=r?.ToString()});return r;}
+                    catch(Exception e){steps.Add(new{step=label,ok=false,error=(e.InnerException??e).Message});return null;}
+                }
+                var before=Snapshot(variant!);
+                object? pars=DriveStep("params",()=>{
+                    var p=Static("P1.C1.Core.AutoAdjustParameters",preset=="default"||preset=="all"?"NewDefault":"NewAllFalse");
+                    if(preset=="wb")Property(p,"AutoWhiteBalance").SetValue(p,true);
+                    else if(preset=="exposure")Property(p,"AutoExposure").SetValue(p,true);
+                    else if(preset=="levels")Property(p,"AutoLevels").SetValue(p,true);
+                    else if(preset=="all")Property(p,"AutoWhiteBalance").SetValue(p,true);
+                    return p;
+                });
+                object? parsValues=null;
+                if(pars!=null)
+                {
+                    parsValues=new{auto_white_balance=Member(pars,"AutoWhiteBalance"),auto_levels=Member(pars,"AutoLevels"),auto_hdr=Member(pars,"AutoHDR"),auto_exposure=Member(pars,"AutoExposure"),auto_keystone_camera=Member(pars,"AutoKeystoneUsingCameraData"),auto_keystone_vertical=Member(pars,"AutoKeystoneVertical"),auto_keystone_horizontal=Member(pars,"AutoKeystoneHorizontal"),auto_keystone_both=Member(pars,"AutoKeystoneBoth"),auto_rotation=Member(pars,"AutoRotation"),auto_dust_removal=Member(pars,"AutoDustRemoval"),auto_brightness_contrast=Member(pars,"AutoBrightnessContrast")};
+                }
+                object? helper=DriveStep("helper_create",()=>Static("P1.C1.Components.AutoAdjust.AutoAdjustHelper","Create",variant!,null,null));
+                if(helper!=null&&pars!=null)
+                {
+                    DriveStep("helper_calc",()=>Invoke(helper,"CalculateAutoAdjustments",pars,null,null));
+                    DriveStep("helper_affects",()=>Invoke(helper,"WhatDoesTheAutoAdjustmentsAffect"));
+                    DriveStep("helper_apply",()=>Invoke(helper,"ApplyAdjustmentsToVariant",true));
+                }
+                var after=Snapshot(variant!);
+                data=new{target=Target(variant,document),preset,steps=steps.ToArray(),before,after,params=parsValues};
             }
             else
             {

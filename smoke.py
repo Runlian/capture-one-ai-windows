@@ -540,6 +540,34 @@ def cmd_faces_commit(rest):
     print("注意：这次不恢复。请在 C1 里看这张脸的面板值和画面，再判断这个机制有没有进渲染。")
 
 
+def _print_steps(r):
+    for s in r.get("steps", []):
+        if s.get("ok"):
+            extra = f" — {s['result']}" if s.get("result") else ""
+            print(f"  步骤 {s.get('step')}：成功{extra}")
+        else:
+            print(f"  步骤 {s.get('step')}：失败 — {s.get('error')}")
+
+
+def _print_snapshot(tag, snap):
+    if snap:
+        lv = snap.get("levels_rgb") or {}
+        lv_txt = ""
+        if isinstance(lv, dict) and "input_black" in lv:
+            lv_txt = (f"，色阶黑 {lv.get('input_black'):.1f}/白 {lv.get('input_white'):.1f}"
+                      f"/中间 {lv.get('midtone'):.2f}")
+        print(f"  {tag}：曝光 {snap.get('exposure')}，色温 {snap.get('temperature')}K，色相 {snap.get('tint')}，"
+              f"对比 {snap.get('contrast')}，亮度 {snap.get('brightness')}，饱和 {snap.get('saturation')}，"
+              f"高光 {snap.get('highlight_recovery')}，阴影 {snap.get('shadow_recovery')}，"
+              f"白场 {snap.get('white_recovery')}，黑场 {snap.get('black_recovery')}{lv_txt}")
+
+
+def _print_params(params):
+    if params:
+        on = [k for k, v in params.items() if v is True]
+        print(f"  开着的开关：{', '.join(on) if on else '（全关）'}")
+
+
 def cmd_smart(args=None):
     """Smart Adjustments 探针：scan 扫类型名；sig 看关键类的构造/签名；
     probe 在当前克隆上试调 Match Look + AutoAdjust（写操作，跑完不恢复，
@@ -605,31 +633,36 @@ def cmd_smart(args=None):
             print(f"  文档成员提示：{h}")
         return
     # probe
-    for s in r.get("steps", []):
-        if s.get("ok"):
-            extra = f" — {s['result']}" if s.get("result") else ""
-            print(f"  步骤 {s.get('step')}：成功{extra}")
-        else:
-            print(f"  步骤 {s.get('step')}：失败 — {s.get('error')}")
-    def _show(tag, snap):
-        if snap:
-            lv = snap.get("levels_rgb") or {}
-            lv_txt = ""
-            if isinstance(lv, dict) and "input_black" in lv:
-                lv_txt = (f"，色阶黑 {lv.get('input_black'):.1f}/白 {lv.get('input_white'):.1f}"
-                          f"/中间 {lv.get('midtone'):.2f}")
-            print(f"  {tag}：曝光 {snap.get('exposure')}，色温 {snap.get('temperature')}K，色相 {snap.get('tint')}，"
-                  f"对比 {snap.get('contrast')}，亮度 {snap.get('brightness')}，饱和 {snap.get('saturation')}，"
-                  f"高光 {snap.get('highlight_recovery')}，阴影 {snap.get('shadow_recovery')}，"
-                  f"白场 {snap.get('white_recovery')}，黑场 {snap.get('black_recovery')}{lv_txt}")
-    _show("改前", r.get("before"))
-    _show("Match Look 后", r.get("after_matchlook"))
-    _show("AutoAdjust 后", r.get("after_adjust"))
-    _show("Helper 计算+应用后", r.get("after_helper"))
+    _print_steps(r)
+    _print_snapshot("改前", r.get("before"))
+    _print_snapshot("Match Look 后", r.get("after_matchlook"))
+    _print_snapshot("AutoAdjust 后", r.get("after_adjust"))
+    _print_snapshot("Helper 计算+应用后", r.get("after_helper"))
     pd = r.get("params_default")
     if pd:
         on = [k for k, v in pd.items() if v is True]
         print(f"  AutoAdjust 默认开：{', '.join(on) if on else '（全关）'}")
+    print("注意：这次不恢复。请在 C1 里看这张克隆的画面和面板值，再判断自动调色有没有生效。")
+
+
+def cmd_autoadjust(args=None):
+    """一键自动调色驱动：在当前克隆上跑 AutoAdjustHelper（Create → 按 preset
+    配参数 → Calculate → Apply），跑完不恢复，用户在 C1 里看画面。
+    用法：smoke.py autoadjust [default|wb|exposure|levels|all]
+    default = C1 默认（色阶+HDR+曝光，白平衡不开）；all = 默认+白平衡；
+    wb/exposure/levels = 只开那一项。"""
+    preset = args[0] if args else "default"
+    if preset not in ("default", "wb", "exposure", "levels", "all"):
+        print("autoadjust 用法：smoke.py autoadjust [default|wb|exposure|levels|all]")
+        sys.exit(1)
+    r = call("autoadjust", {"preset": preset}, "autoadjust.json")
+    if r.get("status") != "ok":
+        print("autoadjust 被拒绝：", json.dumps(r, ensure_ascii=False)[:1000])
+        sys.exit(1)
+    _print_steps(r)
+    _print_snapshot("改前", r.get("before"))
+    _print_snapshot("改后", r.get("after"))
+    _print_params(r.get("params"))
     print("注意：这次不恢复。请在 C1 里看这张克隆的画面和面板值，再判断自动调色有没有生效。")
 
 
@@ -1114,6 +1147,7 @@ COMMANDS = {
     "strayhair": lambda a: cmd_strayhair(a[0] if a else "status"),
     "faces": lambda a: cmd_faces(a[0] if a else "detect", a[1:]),
     "smart": lambda a: cmd_smart(a),
+    "autoadjust": lambda a: cmd_autoadjust(a),
     "measure": lambda a: cmd_measure_face() if a and a[0] == "face" else cmd_measure(),
     "stale": lambda a: cmd_stale(),
     "batch": lambda a: cmd_batch(),

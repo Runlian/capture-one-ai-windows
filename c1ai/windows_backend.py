@@ -268,6 +268,9 @@ class WindowsBackend:
     def smart(self, action, observation):
         return self._model_call({'command': 'smart', 'action': action}, observation)
 
+    def autoadjust(self, preset, observation):
+        return self._model_call({'command': 'autoadjust', 'preset': preset}, observation)
+
     def write_model(self, patch, before, observation):
         context=getattr(self,'action_context',None)
         if not context:
